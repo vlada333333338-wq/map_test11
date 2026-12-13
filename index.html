@@ -86,6 +86,18 @@
 <!-- 2. Версії першого рівня -->
 <section class="card">
   <h2>2. Версії першого рівня</h2>
+  <fieldset style="margin-bottom:12px">
+    <legend>Автоматично: ваші програми map, map_test … map_test9</legend>
+    <p class="muted">Стенд один раз завантажує будинки з OpenStreetMap для кола з розділу 1 і проганяє ці дані через логіку підрахунку кожної програми. Кожна програма стає версією першого рівня.</p>
+    <div id="auto-list" class="methods"></div>
+    <div class="row">
+      <button id="btn-auto" class="big">Порахувати автоматично</button>
+      <label class="inline"><input type="checkbox" id="auto-run" checked> одразу обчислити другий рівень</label>
+    </div>
+    <div id="status-auto" class="status"></div>
+    <details><summary>Що саме відтворено і де є наближення</summary><div id="auto-notes" class="muted"></div></details>
+  </fieldset>
+  <p class="muted">Або вручну:</p>
   <div class="cols3">
     <fieldset>
       <legend>а) CSV-файли</legend>
@@ -542,7 +554,7 @@ $("btn-save").addEventListener("click", () => {
     saved: new Date().toISOString(),
     meta: readMeta(),
     settings: readSettings(),
-    versions: state.versions.map(({ name, type, rows, count, source }) => ({ name, type, rows: type === "list" ? rows : undefined, count: type === "count" ? count : undefined, source })),
+    versions: state.versions.map(({ name, type, rows, count, source, auto }) => ({ name, type, rows: type === "list" ? rows : undefined, count: type === "count" ? count : undefined, source, auto: !!auto })),
     reference: state.reference,
   };
   download(`eksperyment_${data.meta.date || "bez-daty"}.json`, JSON.stringify(data, null, 1), "application/json");
@@ -566,7 +578,7 @@ function loadData(data) {
   if (data.settings) writeSettings(data.settings);
   state.versions = []; nextId = 1;
   for (const v of data.versions || []) {
-    state.versions.push({ id: nextId++, name: v.name, type: v.type, rows: v.rows || [], count: v.count ?? null, source: v.source || "" });
+    state.versions.push({ id: nextId++, name: v.name, type: v.type, rows: v.rows || [], count: v.count ?? null, source: v.source || "", auto: !!v.auto });
   }
   state.reference = { count: null, rows: null, source: "", ...(data.reference || {}) };
   $("ref-count").value = state.reference.count ?? "";
@@ -870,7 +882,9 @@ function readRunSettings() {
   };
 }
 
-$("btn-run").addEventListener("click", () => {
+$("btn-run").addEventListener("click", () => runCompute());
+
+function runCompute() {
   if (!state.versions.length) return setStatus("status-run", "Спершу додайте версії першого рівня.", "err");
   const S = readRunSettings();
   if (!S.methods.length && !S.ml) return setStatus("status-run", "Оберіть хоча б один метод.", "err");
@@ -889,7 +903,7 @@ $("btn-run").addEventListener("click", () => {
     }
     $("btn-run").disabled = false;
   }, 30);
-});
+}
 
 function compute(S) {
   const D = prepare(S.raw);
@@ -1204,8 +1218,350 @@ function makeReport(R) {
   return L.join("\n");
 }
 
+/* ===================== Автоматичний перший рівень ===================== */
+
+const OVERPASS_URLS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter",
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+];
+const PLACE_EXTRA = 5000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function hav(R, lat1, lon1, lat2, lon2) {
+  const k = Math.PI / 180;
+  const dLat = (lat2 - lat1) * k, dLon = (lon2 - lon1) * k;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * k) * Math.cos(lat2 * k) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+const distOSM = (a, b, c, d) => hav(6371008.8, a, b, c, d);
+const distLeaflet = (a, b, c, d) => hav(6371000, a, b, c, d);
+
+function parseCenter(s) {
+  const n = (String(s).replace(/,(?=\d)/g, ".").match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
+  if (n.length < 2) return null;
+  let [lat, lon] = n;
+  if (Math.abs(lat) > 90 && Math.abs(lon) <= 90) [lat, lon] = [lon, lat];
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+  return [lat, lon];
+}
+
+// Один запит на всі версії: усі об'єкти з номером будинку в колі (з повною геометрією)
+// і населені пункти в колі + 5 км (їх використовують т1 і т4)
+function buildAutoQuery(lat, lon, r) {
+  return `[out:json][timeout:180];
+nwr["addr:housenumber"](around:${Math.ceil(r)},${lat},${lon});
+out tags geom;
+node["place"~"^(city|town|village|hamlet)$"](around:${Math.ceil(r + PLACE_EXTRA)},${lat},${lon});
+out tags;`;
+}
+
+async function fetchOverpass(query, onStatus) {
+  let lastErr;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    for (const url of OVERPASS_URLS) {
+      onStatus && onStatus(`Завантажую дані з OpenStreetMap (${new URL(url).host}, спроба ${attempt + 1})…`);
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 200000);
+      try {
+        const res = await fetch(url, { method: "POST", body: "data=" + encodeURIComponent(query), signal: ctrl.signal,
+          headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" } });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        if (data.remark && /runtime error|timed out|out of memory/i.test(data.remark)) throw new Error(data.remark.slice(0, 80));
+        return data;
+      } catch (e) {
+        lastErr = e;
+      } finally { clearTimeout(timer); }
+      await sleep(3000);
+    }
+    await sleep(10000);
+  }
+  throw lastErr || new Error("сервери не відповіли");
+}
+
+// Готуємо елементи: центр рамки (як «out center» в Overpass) і середнє вершин (як у «осн» через OSM API)
+function prepareOsm(data) {
+  const addr = [], places = [];
+  for (const el of data.elements || []) {
+    const t = el.tags || {};
+    if (el.type === "node" && !t["addr:housenumber"]) { places.push(el); continue; }
+    const e = { type: el.type, id: el.id, tags: t };
+    if (el.type === "node") { e.lat = el.lat; e.lon = el.lon; }
+    else {
+      const pts = [];
+      if (el.type === "way") (el.geometry || []).forEach((p) => p && pts.push(p));
+      else for (const m of el.members || []) {
+        if (m.type === "node" && m.lat != null) pts.push(m);
+        else (m.geometry || []).forEach((p) => p && pts.push(p));
+      }
+      let b = el.bounds;
+      if (!b && pts.length) {
+        b = { minlat: Infinity, minlon: Infinity, maxlat: -Infinity, maxlon: -Infinity };
+        for (const p of pts) { b.minlat = Math.min(b.minlat, p.lat); b.maxlat = Math.max(b.maxlat, p.lat); b.minlon = Math.min(b.minlon, p.lon); b.maxlon = Math.max(b.maxlon, p.lon); }
+      }
+      if (b) e.center = { lat: (b.minlat + b.maxlat) / 2, lon: (b.minlon + b.maxlon) / 2 };
+      if (el.type === "way" && pts.length) e.mean = { lat: pts.reduce((a, p) => a + p.lat, 0) / pts.length, lon: pts.reduce((a, p) => a + p.lon, 0) / pts.length };
+    }
+    addr.push(e);
+  }
+  return { addr, places };
+}
+
+const llOf = (el) => [el.lat ?? el.center?.lat, el.lon ?? el.center?.lon];
+
+// ----- Логіка кожної програми (перенесено з її коду; змінено лише вхід і вихід) -----
+
+const AUTO_VERSIONS = [
+  { key: "osn", name: "осн (map)", run(D, lat, lon, r) {
+    // до 2,5 км — дані з OSM API: лише точки й контури, центр = середнє вершин; далі — Overpass
+    const seen = new Set(), rows = [];
+    for (const el of D.addr) {
+      let la, lo;
+      if (r <= 2500) {
+        if (el.type === "relation") continue;
+        if (el.type === "node") { la = el.lat; lo = el.lon; } else if (el.mean) { la = el.mean.lat; lo = el.mean.lon; } else continue;
+      } else [la, lo] = llOf(el);
+      if (la == null) continue;
+      if (distOSM(lat, lon, la, lo) > r) continue;
+      const t = el.tags;
+      const street = t["addr:street"] || t["addr:place"] || "";
+      const city = t["addr:city"] || (t["addr:street"] ? t["addr:place"] : "") || t["addr:village"] || t["addr:town"] || "";
+      const house = t["addr:housenumber"];
+      const key = city + "|" + street + "|" + house;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rows.push({ city, street, house });
+    }
+    return rows;
+  } },
+  { key: "t1", name: "т1 (map_test)", run(D, lat, lon, r) {
+    const places = [];
+    for (const p of D.places) { const t = p.tags || {}; if (t.place && t.name) places.push({ name: t["name:uk"] || t.name, lat: p.lat, lon: p.lon }); }
+    const byKey = new Map();
+    for (const el of D.addr) {
+      const [la, lo] = llOf(el);
+      if (la == null || lo == null) continue;
+      const t = el.tags;
+      const dist = distOSM(lat, lon, la, lo);
+      if (dist > r) continue;
+      let settlement = t["addr:city"] || t["addr:town"] || t["addr:village"] || t["addr:hamlet"] || "";
+      let street = t["addr:street"] || "";
+      const ap = t["addr:place"] || "";
+      if (ap) {
+        if (!settlement && street) settlement = ap;
+        else if (!street && ap !== settlement) street = ap;
+      }
+      if (!settlement && places.length) {
+        let best = null, bestD = Infinity;
+        for (const p of places) { const d = distOSM(la, lo, p.lat, p.lon); if (d < bestD) { bestD = d; best = p; } }
+        if (best && bestD <= PLACE_EXTRA && best.name !== street) settlement = best.name;
+      }
+      const house = t["addr:housenumber"];
+      const address = [settlement, street, house].filter(Boolean).join(", ");
+      const key = address.toLowerCase().replace(/\s+/g, " ");
+      const prev = byKey.get(key);
+      if (!prev || dist < prev.dist) byKey.set(key, { city: settlement, street, house, dist });
+    }
+    return [...byKey.values()];
+  } },
+  { key: "t2", name: "т2 (map_test2)", run(D, lat, lon, r) {
+    // без прибирання дублікатів; відстань округлюється до метра перед порівнянням
+    const rows = [];
+    for (const el of D.addr) {
+      const [la, lo] = llOf(el);
+      if (la == null) continue;
+      const t = el.tags;
+      if (Math.round(distOSM(lat, lon, la, lo)) > r) continue;
+      rows.push({ street: t["addr:street"] || t["addr:place"] || "", house: t["addr:housenumber"] || "", city: t["addr:city"] || t["addr:village"] || t["addr:town"] || "" });
+    }
+    const cities = new Set(rows.map((x) => x.city).filter(Boolean));
+    if (cities.size === 1) { const only = [...cities][0]; rows.forEach((x) => { if (!x.city) x.city = only; }); }
+    return rows;
+  } },
+  { key: "t3", name: "т3 (map_test3)", run(D, lat, lon, r) {
+    const best = new Map();
+    for (const el of D.addr) {
+      const [la, lo] = llOf(el);
+      if (la == null || lo == null) continue;
+      const dist = distOSM(lat, lon, la, lo);
+      if (dist > r) continue;
+      const t = el.tags;
+      const row = { street: t["addr:street"] || t["addr:place"] || "", house: t["addr:housenumber"] || "", city: t["addr:city"] || t["addr:village"] || t["addr:town"] || t["addr:hamlet"] || "", dist: Math.round(dist) };
+      const key = [row.street, row.house, row.city].join("|").toLowerCase();
+      const prev = best.get(key);
+      if (!prev || row.dist < prev.dist) best.set(key, row);
+    }
+    return [...best.values()];
+  } },
+  { key: "t4", name: "т4 (map_test4)", run(D, lat, lon, r) {
+    const places = [];
+    for (const p of D.places) { const t = p.tags || {}; if (t.place && (t["name:uk"] || t.name)) places.push({ name: t["name:uk"] || t.name, lat: p.lat, lon: p.lon }); }
+    const nearest = (la, lo) => { let b = null, bd = Infinity; for (const p of places) { const d = distOSM(la, lo, p.lat, p.lon); if (d < bd) { bd = d; b = p.name; } } return b; };
+    const seen = new Map();
+    for (const el of D.addr) {
+      const [la, lo] = llOf(el);
+      if (la == null) continue;
+      const dist = distOSM(lat, lon, la, lo);
+      if (dist > r) continue;
+      const t = el.tags;
+      let city = t["addr:city"] || t["addr:place"] || "";
+      if (!city) city = nearest(la, lo) || "";
+      const row = { city, street: t["addr:street"] || "", house: t["addr:housenumber"], dist: Math.round(dist) };
+      const key = [row.city, row.street, row.house].join("|").toLowerCase();
+      const prev = seen.get(key);
+      if (!prev || prev.dist > row.dist) seen.set(key, row);
+    }
+    return [...seen.values()];
+  } },
+  { key: "t5", name: "т5 (map_test5)", run(D, lat, lon, r) {
+    const seen = new Map();
+    for (const el of D.addr) {
+      const p = el.type === "node" ? el : el.center;
+      if (!p) continue;
+      const d = distOSM(lat, lon, p.lat, p.lon);
+      if (d > r) continue;
+      const t = el.tags;
+      const settlement = t["addr:city"] || t["addr:town"] || t["addr:village"] || t["addr:hamlet"] || (!t["addr:street"] ? t["addr:place"] : "") || "";
+      const street = t["addr:street"] || (t["addr:city"] && t["addr:place"]) || "";
+      const row = { city: settlement, street, house: t["addr:housenumber"] || "", dist: d };
+      const k = [row.city, row.street, row.house].join("|").toLowerCase();
+      const prev = seen.get(k);
+      if (!prev || d < prev.dist) seen.set(k, row);
+    }
+    return [...seen.values()];
+  } },
+  { key: "t6", name: "т6 (map_test6)", run(D, lat, lon, r) {
+    const seen = new Set(), rows = [];
+    for (const el of D.addr) {
+      const [la, lo] = llOf(el);
+      if (la == null || lo == null) continue;
+      if (distOSM(lat, lon, la, lo) > r) continue;
+      const t = el.tags;
+      const street = t["addr:street"] || t["addr:place"] || "";
+      const house = t["addr:housenumber"];
+      const settlement = t["addr:city"] || t["addr:town"] || t["addr:village"] || t["addr:hamlet"] || t["addr:suburb"] || "";
+      const k = `${settlement}|${street}|${house}`.toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      rows.push({ city: settlement, street, house });
+    }
+    return rows;
+  } },
+  { key: "t7", name: "т7 (map_test7)", run(D, lat, lon, r) {
+    const seen = new Set(), rows = [];
+    for (const el of D.addr) {
+      const [la, lo] = llOf(el);
+      if (la == null || lo == null) continue;
+      if (distOSM(lat, lon, la, lo) > r) continue;
+      const t = el.tags;
+      const street = t["addr:street"] || t["addr:place"] || "";
+      const city = t["addr:city"] || t["addr:village"] || t["addr:town"] || t["addr:hamlet"] || "";
+      const house = t["addr:housenumber"] || "";
+      const key = [city, street, house].join("|").toLowerCase();
+      if (seen.has(key) && street) continue;
+      seen.add(key);
+      rows.push({ city, street, house });
+    }
+    return rows;
+  } },
+  { key: "t8", name: "т8 (map_test8)", run(D, lat, lon, r) {
+    const out = [];
+    for (const el of D.addr) {
+      const [la, lo] = llOf(el);
+      if (la == null || lo == null) continue;
+      const dist = distOSM(lat, lon, la, lo);
+      if (dist > r) continue;
+      const t = el.tags;
+      const street = t["addr:street"] || t["addr:place"] || "";
+      const city = t["addr:city"] || (t["addr:street"] ? t["addr:place"] : "") || t["addr:village"] || t["addr:town"] || "";
+      out.push({ city, street, house: t["addr:housenumber"] || "", dist: Math.round(dist) });
+    }
+    out.sort((a, b) => a.dist - b.dist);
+    const seen = new Set();
+    return out.filter((x) => {
+      const k = `${x.city}|${x.street}|${x.house}`.toLowerCase().replace(/\s+/g, " ");
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  } },
+  { key: "t9", name: "т9 (map_test9)", run(D, lat, lon, r) {
+    // та сама адреса ближче 50 м вважається дублікатом
+    const seen = new Map(), out = [];
+    for (const el of D.addr) {
+      const t = el.tags;
+      const [la, lo] = llOf(el);
+      if (la == null || lo == null || !t["addr:housenumber"]) continue;
+      const dist = distLeaflet(lat, lon, la, lo);
+      if (dist > r) continue;
+      const street = t["addr:street"] || t["addr:place"] || "";
+      const city = t["addr:city"] || t["addr:village"] || t["addr:town"] || t["addr:hamlet"] || (t["addr:street"] && t["addr:place"]) || "";
+      const house = t["addr:housenumber"];
+      const key = [city, street, house].map((s) => s.toLowerCase().trim()).join("|");
+      const prev = seen.get(key);
+      if (prev && distLeaflet(prev.lat, prev.lon, la, lo) < 50) {
+        if (dist < prev.dist) Object.assign(prev, { lat: la, lon: lo, dist });
+        continue;
+      }
+      const row = { city, street, house, lat: la, lon: lo, dist };
+      seen.set(key, row);
+      out.push(row);
+    }
+    return out;
+  } },
+];
+
+const AUTO_NOTES = [
+  "Усі програми отримують ті самі дані одного завантаження, тож різниця між версіями — лише в їхній логіці, а не в тому, що сервер відповів по-різному.",
+  "Перенесено: який центр будівлі береться, як перевіряється відстань, які теги стають вулицею й населеним пунктом, як прибираються дублікати (т2 — не прибирає, т9 — лише ближче 50 м, т1 і т4 спершу вгадують населений пункт за найближчим place).",
+  "осн: до 2,5 км програма бере дані з OSM API, а не Overpass: без relation, центр — середнє вершин контуру. Це відтворено з геометрії того самого завантаження.",
+  "Наближення: т5 у справжній програмі ще відкидає адреси поза межею Черкаської області — тут ця перевірка не робиться (для кіл усередині області результат той самий). Центр relation рахується як центр рамки всіх його членів.",
+];
+
+function renderAutoList() {
+  $("auto-list").innerHTML = AUTO_VERSIONS.map((v) => `<label class="inline"><input type="checkbox" data-auto="${v.key}" checked> ${esc(v.name)}</label>`).join("");
+  $("auto-notes").innerHTML = "<ul>" + AUTO_NOTES.map((n) => `<li>${esc(n)}</li>`).join("") + "</ul>";
+}
+
+function runAutoVersions(data, lat, lon, r, keys) {
+  const D = prepareOsm(data);
+  return AUTO_VERSIONS.filter((v) => keys.includes(v.key)).map((v) => ({
+    name: v.name,
+    rows: v.run(D, lat, lon, r).map(({ city, street, house }) => ({ street: street || "", house: String(house ?? ""), city: city || "" })),
+  }));
+}
+
+$("btn-auto").addEventListener("click", async () => {
+  const c = parseCenter($("coords").value);
+  const r = Number($("radius").value);
+  if (!c) return setStatus("status-auto", "Вкажіть координати центру в розділі 1, наприклад 49.444, 32.059.", "err");
+  if (!(r > 0)) return setStatus("status-auto", "Вкажіть радіус у метрах у розділі 1.", "err");
+  if (r > 10000) return setStatus("status-auto", "Радіус понад 10 км — забагато даних для одного запиту.", "err");
+  const keys = [...document.querySelectorAll("[data-auto]")].filter((x) => x.checked).map((x) => x.dataset.auto);
+  if (!keys.length) return setStatus("status-auto", "Виберіть хоча б одну програму.", "err");
+  $("btn-auto").disabled = true;
+  try {
+    const t0 = performance.now();
+    const data = await fetchOverpass(buildAutoQuery(c[0], c[1], r), (m) => setStatus("status-auto", m));
+    const res = runAutoVersions(data, c[0], c[1], r, keys);
+    state.versions = state.versions.filter((v) => !v.auto);
+    const label = `OSM ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`;
+    for (const v of res) addVersion({ type: "list", rows: v.rows, name: v.name, source: label, auto: true });
+    if (!$("date").value) $("date").value = new Date().toISOString().slice(0, 10);
+    setStatus("status-auto", `Готово за ${fmt((performance.now() - t0) / 1000, 1)} с: ` + res.map((v) => `${v.name} — ${v.rows.length}`).join("; ") + ".", "ok");
+    if ($("auto-run").checked) runCompute();
+  } catch (e) {
+    console.error(e);
+    setStatus("status-auto", "Не вдалося отримати дані з OpenStreetMap (" + e.message + "). Спробуйте за хвилину або зменште радіус.", "err");
+  } finally {
+    $("btn-auto").disabled = false;
+  }
+});
+
 /* ===================== Старт ===================== */
 $("date").value = new Date().toISOString().slice(0, 10);
+renderAutoList();
 renderVersions();
 renderRefStatus();
 </script>
