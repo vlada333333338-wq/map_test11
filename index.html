@@ -1,0 +1,1213 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Стенд двошарової моделі підрахунку адрес</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
+<style>
+  :root {
+    --bg: #f4f6f9; --card: #fff; --text: #1d2433; --muted: #5d6779; --line: #dfe3ea;
+    --accent: #2563eb; --accent-2: #1e4fc2; --danger: #c62828; --ok: #1b7f3b; --warn: #a15c00;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  header { background: #1d2433; color: #fff; padding: 18px 16px; }
+  header h1 { margin: 0 0 4px; font-size: 1.35rem; }
+  header p { margin: 0; color: #c9d1e0; font-size: .92rem; }
+  main { max-width: 1100px; margin: 0 auto; padding: 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 12px 0; }
+  .card h2 { margin: 0 0 10px; font-size: 1.12rem; }
+  .card h3 { margin: 14px 0 8px; font-size: 1rem; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 14px; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: .9rem; color: var(--muted); }
+  label.inline { flex-direction: row; align-items: center; gap: 6px; color: var(--text); }
+  input, select, textarea { font: inherit; padding: 7px 9px; border: 1px solid #c8ced9; border-radius: 7px; background: #fff; color: var(--text); width: 100%; }
+  label.inline input { width: auto; }
+  textarea { min-height: 110px; resize: vertical; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  button, .btn { font: inherit; border: 0; border-radius: 7px; padding: 8px 13px; background: var(--accent); color: #fff; cursor: pointer; display: inline-flex; align-items: center; }
+  button:hover, .btn:hover { background: var(--accent-2); }
+  button.secondary, .btn.secondary { background: #e7ecf5; color: var(--text); }
+  button.secondary:hover, .btn.secondary:hover { background: #d6deec; }
+  button.danger { background: #fbe9e9; color: var(--danger); }
+  button.small { padding: 4px 9px; font-size: .85rem; }
+  button.big { padding: 11px 20px; font-size: 1.05rem; font-weight: 600; }
+  .cols3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 12px; }
+  fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0; }
+  legend { font-weight: 600; padding: 0 4px; }
+  .muted { color: var(--muted); font-size: .88rem; }
+  .status { margin-top: 8px; font-size: .9rem; }
+  .status.err { color: var(--danger); }
+  .status.ok { color: var(--ok); }
+  .table-wrap { overflow-x: auto; margin: 6px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: .88rem; }
+  th, td { border-bottom: 1px solid var(--line); padding: 5px 7px; text-align: right; white-space: nowrap; }
+  th { background: #f0f3f8; font-weight: 600; position: sticky; top: 0; }
+  td.l, th.l { text-align: left; }
+  td input { padding: 3px 6px; min-width: 120px; }
+  .chart-box { position: relative; height: 360px; margin: 8px 0; }
+  .methods { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: .8rem; background: #eef1f6; }
+  .result-big { font-size: 1.02rem; }
+  details { margin: 8px 0; }
+  summary { cursor: pointer; color: var(--accent); }
+  .hidden { display: none !important; }
+  .scroll { max-height: 360px; overflow: auto; }
+  #report { min-height: 280px; font-family: ui-monospace, Consolas, monospace; font-size: .86rem; }
+  @media (max-width: 600px) { .chart-box { height: 300px; } main { padding: 6px; } .card { padding: 12px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Стенд двошарової моделі підрахунку адрес</h1>
+  <p>Перший рівень — незалежні версії програм. Другий рівень — поєднання їхніх результатів і дослідження стабільності.</p>
+</header>
+<main>
+
+<!-- 1. Опис експерименту -->
+<section class="card">
+  <h2>1. Опис експерименту</h2>
+  <div class="grid">
+    <label>Координати центру (широта, довгота)<input id="coords" placeholder="49.444, 32.059"></label>
+    <label>Радіус, м<input id="radius" type="number" min="1" step="1" placeholder="500"></label>
+    <label>Дата<input id="date" type="date"></label>
+    <label>Примітка<input id="note" placeholder="необов'язково"></label>
+  </div>
+  <div class="row">
+    <button id="btn-demo">Завантажити демо-дані</button>
+    <button id="btn-save" class="secondary">Зберегти все в JSON</button>
+    <label class="btn secondary">Завантажити з JSON<input type="file" id="file-json" accept=".json,application/json" hidden></label>
+    <button id="btn-clear" class="danger">Очистити все</button>
+  </div>
+  <div id="status-main" class="status"></div>
+</section>
+
+<!-- 2. Версії першого рівня -->
+<section class="card">
+  <h2>2. Версії першого рівня</h2>
+  <div class="cols3">
+    <fieldset>
+      <legend>а) CSV-файли</legend>
+      <p class="muted">Кожен файл — окрема версія. Потрібні стовпці «Вулиця», «Будинок», за наявності «Населений пункт». Роздільник «;», «,» або табуляція визначається сам.</p>
+      <label class="btn secondary">Вибрати CSV-файли<input type="file" id="file-csv" accept=".csv,.txt,text/csv" multiple hidden></label>
+    </fieldset>
+    <fieldset>
+      <legend>а) Вставити список адрес</legend>
+      <label>Назва версії<input id="txt-name" placeholder="Версія N"></label>
+      <label>Адреси (рядок = адреса: вулиця; номер; пункт)<textarea id="txt-list" placeholder="вулиця Шевченка; 12&#10;вул. Садова, 3а"></textarea></label>
+      <div class="row"><button id="btn-add-text">Додати версію</button></div>
+    </fieldset>
+    <fieldset>
+      <legend>б) Лише кількість адрес</legend>
+      <label>Назва версії<input id="cnt-name" placeholder="Версія N"></label>
+      <label>Кількість адрес<input id="cnt-value" type="number" min="0" step="1"></label>
+      <div class="row"><button id="btn-add-count">Додати версію</button></div>
+    </fieldset>
+  </div>
+  <h3>Додані версії</h3>
+  <div id="versions-table" class="table-wrap"></div>
+  <div id="status-versions" class="status"></div>
+</section>
+
+<!-- 3. Еталон -->
+<section class="card">
+  <h2>3. Еталон (необов'язково)</h2>
+  <p class="muted">Наприклад, список, перевірений вручну. Якщо задано і число, і список, для кількісних похибок береться число.</p>
+  <div class="cols3">
+    <fieldset>
+      <legend>Еталонне число адрес</legend>
+      <label>Кількість<input id="ref-count" type="number" min="0" step="1"></label>
+    </fieldset>
+    <fieldset>
+      <legend>Еталонний список</legend>
+      <label class="btn secondary">Вибрати CSV-файл<input type="file" id="file-ref" accept=".csv,.txt,text/csv" hidden></label>
+      <label>або вставити текст<textarea id="ref-text" style="min-height:70px"></textarea></label>
+      <div class="row"><button id="btn-ref-text" class="secondary">Взяти список з тексту</button><button id="btn-ref-clear" class="danger">Прибрати еталон</button></div>
+    </fieldset>
+  </div>
+  <div id="status-ref" class="status"></div>
+</section>
+
+<!-- 4. Налаштування -->
+<section class="card">
+  <h2>4. Налаштування</h2>
+  <h3>Методи другого рівня</h3>
+  <div class="methods">
+    <label class="inline"><input type="checkbox" id="m-median" checked> Медіана кількостей</label>
+    <label class="inline"><input type="checkbox" id="m-trimmed" checked> Усічене середнє</label>
+    <label class="inline"><input type="checkbox" id="m-vote" checked> Голосування за адреси</label>
+    <label class="inline"><input type="checkbox" id="m-wvote" checked> Зважене голосування</label>
+    <label class="inline"><input type="checkbox" id="m-ml" checked> Навчуваний агрегатор (потрібен еталонний список)</label>
+  </div>
+  <div class="grid" style="margin-top:10px">
+    <label>Поріг голосування k, %<input id="k" type="number" min="1" max="100" step="1" value="50"></label>
+    <label>Усічене середнє: відкинути з кожного боку, %<input id="trim" type="number" min="0" max="49" step="1" value="10"></label>
+    <label>Кількість у версії зі списком<select id="count-src">
+      <option value="raw">як видала версія (усі рядки)</option>
+      <option value="norm">після нормалізації (без дублікатів)</option>
+    </select></label>
+  </div>
+  <h3>Нормалізація адрес</h3>
+  <div class="grid">
+    <label>Тип вулиці («вулиця», «вул.», «пров.»…)<select id="norm-type">
+      <option value="unify">уніфікувати (вулиця → вул, провулок → пров…)</option>
+      <option value="remove">прибрати зовсім</option>
+    </select></label>
+    <label class="inline" style="align-self:end"><input type="checkbox" id="norm-city"> враховувати населений пункт</label>
+  </div>
+  <h3>Дослідження стабільності (бутстреп)</h3>
+  <div class="grid">
+    <label>Кількість повторів для кожного n<input id="reps" type="number" min="10" max="100000" step="10" value="1000"></label>
+    <label>Спосіб вибору версій<select id="boot-mode">
+      <option value="with">з поверненням (класичний бутстреп)</option>
+      <option value="without">без повернення (різні версії)</option>
+    </select></label>
+    <label>Зерно генератора (seed)<input id="seed" value="12345"></label>
+    <label>Поріг стабільності<input id="thr" type="number" min="0" step="0.1" value="1"></label>
+    <label>Одиниця порогу<select id="thr-unit">
+      <option value="abs">адрес (стандартне відхилення)</option>
+      <option value="pct">% (коефіцієнт варіації)</option>
+    </select></label>
+    <label>Розкид на графіку<select id="band">
+      <option value="sd">± стандартне відхилення</option>
+      <option value="minmax">мінімум – максимум</option>
+    </select></label>
+  </div>
+  <div class="row"><button id="btn-run" class="big">Обчислити</button></div>
+  <div id="status-run" class="status"></div>
+</section>
+
+<div id="results" class="hidden">
+
+<section class="card">
+  <h2>5. Нормалізація</h2>
+  <div id="norm-summary" class="result-big"></div>
+  <div id="norm-table" class="table-wrap"></div>
+  <details><summary>Приклади об'єднаних записів</summary><div id="norm-examples" class="table-wrap scroll"></div></details>
+</section>
+
+<section class="card">
+  <h2>6. Другий рівень на всіх версіях</h2>
+  <div id="summary-table" class="table-wrap"></div>
+  <details><summary>Консенсусний список адрес (голосування)</summary><div id="consensus-table" class="table-wrap scroll"></div></details>
+  <div id="ml-block"></div>
+</section>
+
+<section class="card">
+  <h2>7. Стабільність залежно від кількості версій</h2>
+  <div id="minn" class="result-big"></div>
+  <div class="chart-box"><canvas id="chart-stab"></canvas></div>
+  <div class="row"><button class="secondary small" data-png="chart-stab" data-name="stabilnist.png">Графік у PNG</button></div>
+  <div id="stab-table" class="table-wrap scroll"></div>
+</section>
+
+<section class="card" id="sec-ref">
+  <h2>8. Порівняння з еталоном</h2>
+  <div id="ref-none" class="muted">Еталон не задано.</div>
+  <div id="ref-results">
+    <h3>Окремі версії</h3>
+    <div id="ver-err-table" class="table-wrap"></div>
+    <h3>Методи агрегації</h3>
+    <div id="meth-err-table" class="table-wrap"></div>
+    <h3>Похибка залежно від кількості версій</h3>
+    <div class="chart-box"><canvas id="chart-err"></canvas></div>
+    <div class="row"><button class="secondary small" data-png="chart-err" data-name="pokhybka.png">Графік у PNG</button></div>
+  </div>
+</section>
+
+<section class="card">
+  <h2>9. Звіт</h2>
+  <div class="row">
+    <button id="btn-report">Згенерувати звіт</button>
+    <button id="btn-report-copy" class="secondary">Копіювати</button>
+    <button id="btn-report-txt" class="secondary">Завантажити .txt</button>
+  </div>
+  <textarea id="report" style="margin-top:10px" readonly></textarea>
+</section>
+
+</div>
+</main>
+
+<script>
+"use strict";
+
+/* ===================== Стан ===================== */
+
+const state = {
+  meta: { coords: "", radius: "", date: "", note: "" },
+  versions: [],            // { id, name, type: "list"|"count", rows: [{street, house, city}], count, source }
+  reference: { count: null, rows: null, source: "" },
+  settings: {},
+};
+let nextId = 1;
+let last = null;           // результати останнього обчислення
+const charts = {};
+const tables = {};         // id → { head, rows, file } для експорту CSV
+
+const METHODS = {
+  median:  { name: "Медіана кількостей",    kind: "count", color: "#2563eb" },
+  trimmed: { name: "Усічене середнє",       kind: "count", color: "#16a34a" },
+  vote:    { name: "Голосування за адреси", kind: "list",  color: "#dc2626" },
+  wvote:   { name: "Зважене голосування",   kind: "list",  color: "#9333ea" },
+};
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (x, d = 1) => (x === null || x === undefined || Number.isNaN(x)) ? "—" : Number(x).toLocaleString("uk-UA", { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmt0 = (x) => fmt(x, 0);
+const pct = (x, d = 1) => (x === null || x === undefined || Number.isNaN(x)) ? "—" : fmt(x * 100, d) + "%";
+
+function setStatus(id, text, kind = "") {
+  const el = $(id);
+  el.textContent = text;
+  el.className = "status " + kind;
+}
+
+/* ===================== Генератор випадкових чисел із зерном ===================== */
+
+// Перетворює рядок-зерно на 32-бітне число (хеш cyrb53, спрощений)
+function hashSeed(str) {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  return h1 >>> 0;
+}
+
+// Mulberry32: та сама послідовність при тому самому зерні
+function makeRng(seedStr) {
+  let a = hashSeed(String(seedStr));
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/* ===================== Розбір CSV і тексту ===================== */
+
+function detectDelimiter(line) {
+  const cand = [";", "\t", ","];
+  let best = null, bestN = 0;
+  for (const d of cand) {
+    let n = 0, inQ = false;
+    for (const ch of line) { if (ch === '"') inQ = !inQ; else if (ch === d && !inQ) n++; }
+    if (n > bestN) { bestN = n; best = d; }
+  }
+  return best;
+}
+
+function parseDelimited(text) {
+  text = text.replace(/^﻿/, "");
+  const firstLine = text.split(/\r?\n/).find((l) => l.trim()) || "";
+  const d = detectDelimiter(firstLine);
+  const rows = [];
+  let row = [], cell = "", inQ = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQ) {
+      if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else inQ = false; }
+      else cell += ch;
+    } else if (ch === '"') inQ = true;
+    else if (d && ch === d) { row.push(cell); cell = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell); rows.push(row); row = []; cell = "";
+    } else cell += ch;
+  }
+  row.push(cell); rows.push(row);
+  return rows.map((r) => r.map((c) => c.trim())).filter((r) => r.some((c) => c !== ""));
+}
+
+// Знаходить у таблиці стовпці вулиці, будинку, населеного пункту
+function rowsToAddresses(rows) {
+  if (!rows.length) return [];
+  const head = rows[0].map((c) => c.toLowerCase());
+  const find = (re) => head.findIndex((c) => re.test(c));
+  let iS = find(/вулиц|street/), iH = find(/будин|номер|house/), iC = find(/населен|пункт|місто|city|settlement/);
+  let body = rows;
+  if (iS >= 0 && iH >= 0) body = rows.slice(1);
+  else if (rows[0].length >= 2) { iS = 0; iH = 1; iC = rows[0].length >= 3 ? 2 : -1; }
+  else iS = -1;
+
+  const out = [];
+  for (const r of body) {
+    let street, house, city = "";
+    if (iS < 0) {
+      // один стовпець: «вул. Шевченка 12» → вулиця + номер
+      const m = r[0].match(/^(.*?)[\s,]+(\d+\S*(?:\s*[-/]?\s*[a-zа-яіїєґ]\b)?)\s*$/i);
+      if (m) { street = m[1]; house = m[2]; } else { street = r[0]; house = ""; }
+    } else {
+      street = r[iS] ?? ""; house = r[iH] ?? ""; city = iC >= 0 ? (r[iC] ?? "") : "";
+    }
+    if (street || house) out.push({ street, house, city });
+  }
+  return out;
+}
+
+/* ===================== Нормалізація адрес ===================== */
+
+const STREET_TYPES = [
+  [/^(вулиця|вулиці|вул|ул|улица)$/, "вул"],
+  [/^(провулок|пров|пер|переулок)$/, "пров"],
+  [/^(бульвар|бульв|б-р)$/, "бульв"],
+  [/^(проспект|просп|пр-т)$/, "просп"],
+];
+const LATIN_TO_CYR = { a: "а", e: "е", o: "о", c: "с", i: "і", k: "к", b: "в", m: "м", h: "н", p: "р", x: "х", t: "т", y: "у" };
+
+function normText(s) {
+  return String(s ?? "").toLowerCase()
+    .replace(/[’ʼ‘`´]/g, "'")
+    .replace(/[«»"„“”]/g, "")
+    .replace(/\s+/g, " ").trim();
+}
+
+function normStreet(s, typeMode) {
+  const tokens = normText(s).replace(/\./g, ". ").replace(/,/g, " ").split(" ").filter(Boolean);
+  let type = "";
+  const rest = [];
+  for (const tok of tokens) {
+    const bare = tok.replace(/\.+$/, "");
+    const t = STREET_TYPES.find(([re]) => re.test(bare));
+    if (t) { if (!type) type = t[1]; }
+    else if (bare) rest.push(bare);
+  }
+  const name = rest.join(" ");
+  return typeMode === "unify" && type ? type + " " + name : name;
+}
+
+function normHouse(h) {
+  let s = normText(h).replace(/^(будинок|буд\.?|б\.)\s*/, "");
+  s = s.replace(/[a-z]/g, (c) => LATIN_TO_CYR[c] || c);
+  s = s.replace(/(\d)[\s\-–]+(?=[а-яіїєґ])/g, "$1");
+  return s.replace(/\s+/g, "");
+}
+
+function addrKey(a, opts) {
+  const k = normStreet(a.street, opts.typeMode) + "|" + normHouse(a.house);
+  return opts.useCity ? normText(a.city) + "|" + k : k;
+}
+
+const showAddr = (a) => [a.street, a.house].filter(Boolean).join(", ") + (a.city ? " (" + a.city + ")" : "");
+
+/* ===================== Робота з версіями ===================== */
+
+function addVersion(v) {
+  v.id = nextId++;
+  if (!v.name) v.name = "Версія " + (state.versions.length + 1);
+  state.versions.push(v);
+  renderVersions();
+}
+
+function renderVersions() {
+  const opts = readNormOpts();
+  const rows = state.versions.map((v, i) => {
+    const raw = v.type === "list" ? v.rows.length : v.count;
+    const uniq = v.type === "list" ? new Set(v.rows.map((a) => addrKey(a, opts))).size : null;
+    return `<tr><td>${i + 1}</td>
+      <td class="l"><input data-rename="${v.id}" value="${esc(v.name)}"></td>
+      <td class="l">${v.type === "list" ? "список" : "лише число"}</td>
+      <td>${fmt0(raw)}</td><td>${uniq === null ? "—" : fmt0(uniq)}</td>
+      <td class="l muted">${esc(v.source || "")}</td>
+      <td><button class="danger small" data-del="${v.id}">Видалити</button></td></tr>`;
+  }).join("");
+  $("versions-table").innerHTML = state.versions.length
+    ? `<table><thead><tr><th>№</th><th class="l">Назва</th><th class="l">Тип</th><th>Адрес</th><th>Унікальних після нормалізації</th><th class="l">Джерело</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+    : `<p class="muted">Ще немає версій. Додайте CSV, текст або число, або натисніть «Завантажити демо-дані».</p>`;
+}
+
+$("versions-table").addEventListener("click", (e) => {
+  const id = Number(e.target.dataset.del);
+  if (!id) return;
+  state.versions = state.versions.filter((v) => v.id !== id);
+  renderVersions();
+});
+$("versions-table").addEventListener("input", (e) => {
+  const id = Number(e.target.dataset.rename);
+  const v = state.versions.find((x) => x.id === id);
+  if (v) v.name = e.target.value;
+});
+
+$("file-csv").addEventListener("change", async (e) => {
+  const files = [...e.target.files];
+  let added = 0;
+  for (const f of files) {
+    const rows = rowsToAddresses(parseDelimited(await f.text()));
+    if (!rows.length) { setStatus("status-versions", `У файлі «${f.name}» не знайдено адрес.`, "err"); continue; }
+    addVersion({ type: "list", rows, source: f.name });
+    added++;
+  }
+  if (added) setStatus("status-versions", `Додано версій: ${added}.`, "ok");
+  e.target.value = "";
+});
+
+$("btn-add-text").addEventListener("click", () => {
+  const rows = rowsToAddresses(parseDelimited($("txt-list").value));
+  if (!rows.length) return setStatus("status-versions", "У тексті не знайдено адрес.", "err");
+  addVersion({ type: "list", rows, name: $("txt-name").value.trim(), source: "вставлений текст" });
+  $("txt-list").value = ""; $("txt-name").value = "";
+  setStatus("status-versions", `Додано версію з ${rows.length} адресами.`, "ok");
+});
+
+$("btn-add-count").addEventListener("click", () => {
+  const n = Number($("cnt-value").value);
+  if (!Number.isFinite(n) || n < 0 || $("cnt-value").value === "") return setStatus("status-versions", "Введіть кількість адрес.", "err");
+  addVersion({ type: "count", count: Math.round(n), name: $("cnt-name").value.trim(), source: "число" });
+  $("cnt-value").value = ""; $("cnt-name").value = "";
+  setStatus("status-versions", "Версію додано.", "ok");
+});
+
+/* ===================== Еталон ===================== */
+
+function renderRefStatus() {
+  const r = state.reference;
+  const parts = [];
+  if (r.count !== null) parts.push(`число: ${r.count}`);
+  if (r.rows) parts.push(`список: ${r.rows.length} записів (${r.source})`);
+  setStatus("status-ref", parts.length ? "Еталон — " + parts.join("; ") : "Еталон не задано.", parts.length ? "ok" : "");
+}
+$("ref-count").addEventListener("input", () => {
+  const v = $("ref-count").value;
+  state.reference.count = v === "" ? null : Math.round(Number(v));
+  renderRefStatus();
+});
+$("file-ref").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const rows = rowsToAddresses(parseDelimited(await f.text()));
+  if (!rows.length) return setStatus("status-ref", "У файлі не знайдено адрес.", "err");
+  state.reference.rows = rows; state.reference.source = f.name;
+  renderRefStatus();
+  e.target.value = "";
+});
+$("btn-ref-text").addEventListener("click", () => {
+  const rows = rowsToAddresses(parseDelimited($("ref-text").value));
+  if (!rows.length) return setStatus("status-ref", "У тексті не знайдено адрес.", "err");
+  state.reference.rows = rows; state.reference.source = "вставлений текст";
+  $("ref-text").value = "";
+  renderRefStatus();
+});
+$("btn-ref-clear").addEventListener("click", () => {
+  state.reference = { count: null, rows: null, source: "" };
+  $("ref-count").value = "";
+  renderRefStatus();
+});
+
+/* ===================== Налаштування ===================== */
+
+const SETTING_IDS = ["k", "trim", "count-src", "norm-type", "norm-city", "reps", "boot-mode", "seed", "thr", "thr-unit", "band",
+  "m-median", "m-trimmed", "m-vote", "m-wvote", "m-ml"];
+
+function readSettings() {
+  const s = {};
+  for (const id of SETTING_IDS) { const el = $(id); s[id] = el.type === "checkbox" ? el.checked : el.value; }
+  return s;
+}
+function writeSettings(s) {
+  for (const id of SETTING_IDS) {
+    if (!(id in s)) continue;
+    const el = $(id);
+    if (el.type === "checkbox") el.checked = !!s[id]; else el.value = s[id];
+  }
+}
+function readNormOpts() { return { typeMode: $("norm-type").value, useCity: $("norm-city").checked }; }
+["norm-type", "norm-city"].forEach((id) => $(id).addEventListener("change", renderVersions));
+
+function readMeta() {
+  return { coords: $("coords").value.trim(), radius: $("radius").value, date: $("date").value, note: $("note").value.trim() };
+}
+function writeMeta(m) {
+  $("coords").value = m.coords || ""; $("radius").value = m.radius || ""; $("date").value = m.date || ""; $("note").value = m.note || "";
+}
+
+/* ===================== Збереження / завантаження JSON ===================== */
+
+function download(name, content, type) {
+  const blob = content instanceof Blob ? content : new Blob([content], { type });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+$("btn-save").addEventListener("click", () => {
+  const data = {
+    format: "stend-dvoshar-v1",
+    saved: new Date().toISOString(),
+    meta: readMeta(),
+    settings: readSettings(),
+    versions: state.versions.map(({ name, type, rows, count, source }) => ({ name, type, rows: type === "list" ? rows : undefined, count: type === "count" ? count : undefined, source })),
+    reference: state.reference,
+  };
+  download(`eksperyment_${data.meta.date || "bez-daty"}.json`, JSON.stringify(data, null, 1), "application/json");
+});
+
+$("file-json").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    const data = JSON.parse(await f.text());
+    loadData(data);
+    setStatus("status-main", `Завантажено з «${f.name}»: версій ${state.versions.length}.`, "ok");
+  } catch (err) {
+    setStatus("status-main", "Не вдалося прочитати JSON: " + err.message, "err");
+  }
+  e.target.value = "";
+});
+
+function loadData(data) {
+  writeMeta(data.meta || {});
+  if (data.settings) writeSettings(data.settings);
+  state.versions = []; nextId = 1;
+  for (const v of data.versions || []) {
+    state.versions.push({ id: nextId++, name: v.name, type: v.type, rows: v.rows || [], count: v.count ?? null, source: v.source || "" });
+  }
+  state.reference = { count: null, rows: null, source: "", ...(data.reference || {}) };
+  $("ref-count").value = state.reference.count ?? "";
+  renderVersions(); renderRefStatus();
+  $("results").classList.add("hidden");
+  last = null;
+}
+
+$("btn-clear").addEventListener("click", () => {
+  loadData({ meta: {}, versions: [], reference: null });
+  setStatus("status-main", "Усе очищено.");
+});
+
+/* ===================== Демо-дані ===================== */
+
+function makeDemo() {
+  const rng = makeRng("demo-2026");
+  const pick = (arr) => arr[Math.floor(rng() * arr.length)];
+  const streets = [
+    ["Шевченка", "вулиця", 26], ["Садова", "вулиця", 18], ["Квітнева", "вулиця", 14], ["Соборна", "вулиця", 22],
+    ["Зелена", "вулиця", 12], ["Шкільна", "вулиця", 16], ["Польова", "вулиця", 10], ["Козацька", "вулиця", 15],
+    ["Молодіжна", "вулиця", 11], ["Вишневий", "провулок", 8], ["Луговий", "провулок", 7], ["Каштановий", "бульвар", 14],
+    ["Незалежності", "проспект", 20], ["Лесі Українки", "вулиця", 17], ["Річкова", "вулиця", 9], ["Тиха", "вулиця", 6],
+  ];
+  const typeForms = {
+    "вулиця": ["вулиця {n}", "вул. {n}", "{n} вулиця", "вулиця {n}"],
+    "провулок": ["провулок {n}", "пров. {n}", "{n} провулок"],
+    "бульвар": ["бульвар {n}", "бульв. {n}", "{n} бульвар"],
+    "проспект": ["проспект {n}", "просп. {n}", "{n} проспект"],
+  };
+  const truth = [];
+  for (const [name, type, max] of streets) {
+    for (let h = 1; h <= max; h++) {
+      truth.push({ name, type, house: String(h) });
+      if (rng() < 0.12) truth.push({ name, type, house: h + "а" });
+    }
+  }
+  const extra = []; // будинки трохи за межею кола
+  for (const [name, type, max] of streets) for (let h = max + 1; h <= max + 4; h++) extra.push({ name, type, house: String(h) });
+
+  const fmtHouse = (h) => {
+    const m = h.match(/^(\d+)а$/);
+    if (!m) return h;
+    return pick([m[1] + "а", m[1] + "А", m[1] + " а", m[1] + "-а", m[1] + " А"]);
+  };
+  const versions = [];
+  const recalls = [0.93, 0.86, 0.95, 0.8, 0.9, 0.88, 0.96, 0.83, 0.91, 0.87];
+  const falses = [6, 12, 4, 18, 8, 10, 3, 22, 7, 11];
+  for (let v = 0; v < 10; v++) {
+    const formStyle = v % 3;
+    const withCity = v % 2 === 0;
+    const rows = [];
+    const add = (a) => {
+      const forms = typeForms[a.type];
+      const form = formStyle === 0 ? forms[0] : formStyle === 1 ? forms[1] : pick(forms);
+      rows.push({ street: form.replace("{n}", a.name), house: fmtHouse(a.house), city: withCity ? "Черкаси" : "" });
+    };
+    for (const a of truth) if (rng() < recalls[v]) add(a);
+    for (let j = 0; j < falses[v]; j++) add(pick(extra));
+    if (v === 3) { const n = rows.length; for (let j = 0; j < Math.round(n * 0.08); j++) rows.push({ ...rows[Math.floor(rng() * n)] }); }
+    versions.push({ name: "Версія " + (v + 1), type: "list", rows, source: "демо" });
+  }
+  const refRows = truth.map((a) => ({ street: typeForms[a.type][0].replace("{n}", a.name), house: a.house, city: "Черкаси" }));
+  return {
+    meta: { coords: "49.444, 32.059", radius: "500", date: new Date().toISOString().slice(0, 10), note: "Демо-дані (вигадані)" },
+    versions,
+    reference: { count: null, rows: refRows, source: "демо-еталон" },
+  };
+}
+
+$("btn-demo").addEventListener("click", () => {
+  loadData(makeDemo());
+  setStatus("status-main", "Завантажено 10 вигаданих версій і вигаданий еталонний список. Натисніть «Обчислити».", "ok");
+});
+
+/* ===================== Підготовка даних ===================== */
+
+function prepare(settings) {
+  const opts = { typeMode: settings["norm-type"], useCity: settings["norm-city"] };
+  const universe = new Map();     // нормалізований ключ → номер адреси
+  const display = [];             // як показувати адресу
+  const variants = [];            // усі різні записи, що злилися в цю адресу
+  const idx = (key, a) => {
+    let i = universe.get(key);
+    if (i === undefined) { i = display.length; universe.set(key, i); display.push(showAddr(a)); variants.push(new Set()); }
+    variants[i].add(showAddr(a));
+    return i;
+  };
+
+  const versions = state.versions.map((v) => {
+    if (v.type !== "list") return { name: v.name, type: "count", raw: v.count, unique: null, count: v.count };
+    const set = new Set();
+    for (const a of v.rows) set.add(idx(addrKey(a, opts), a));
+    const members = Int32Array.from(set).sort();
+    const count = settings["count-src"] === "norm" ? members.length : v.rows.length;
+    return { name: v.name, type: "list", raw: v.rows.length, unique: members.length, members, count };
+  });
+
+  let refMask = null, refSize = 0;
+  const ref = state.reference;
+  if (ref.rows && ref.rows.length) {
+    const ids = new Set(ref.rows.map((a) => idx(addrKey(a, opts), a)));
+    refSize = ids.size;
+    refMask = new Uint8Array(display.length);
+    for (const i of ids) refMask[i] = 1;
+  }
+  const refCount = ref.count !== null && ref.count !== undefined ? ref.count : (refMask ? refSize : null);
+
+  // скільки різних записів було до нормалізації
+  const rawDistinct = new Set();
+  for (const v of state.versions) if (v.type === "list") for (const a of v.rows) rawDistinct.add(showAddr(a));
+
+  return {
+    opts, versions, display, variants, U: display.length,
+    listIdx: versions.map((v, i) => v.type === "list" ? i : -1).filter((i) => i >= 0),
+    counts: versions.map((v) => v.count),
+    refMask, refSize, refCount, rawDistinct: rawDistinct.size,
+  };
+}
+
+/* ===================== Методи другого рівня ===================== */
+
+function median(arr) {
+  const s = [...arr].sort((a, b) => a - b), n = s.length;
+  return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
+}
+
+function trimmedMean(arr, p) {
+  const s = [...arr].sort((a, b) => a - b), n = s.length;
+  const g = Math.floor(n * p);
+  const kept = s.slice(g, n - g);
+  if (!kept.length) return median(s);
+  return kept.reduce((a, b) => a + b, 0) / kept.length;
+}
+
+// Голосування: адреса проходить, якщо її знайшли щонайменше k% вибраних версій
+function voteSet(D, chosen, k, cnt) {
+  cnt.fill(0);
+  for (const vi of chosen) for (const a of D.versions[vi].members) cnt[a]++;
+  const need = k * chosen.length - 1e-9;
+  const res = [];
+  for (let a = 0; a < cnt.length; a++) if (cnt[a] > 0 && cnt[a] * 100 >= need) res.push(a);
+  return res;
+}
+
+// Зважене голосування: вага версії = схожість її списку з консенсусом (індекс Жаккара)
+function weightedVoteSet(D, chosen, k, cnt, mark, wsum) {
+  const cons = voteSet(D, chosen, k, cnt);
+  mark.fill(0);
+  for (const a of cons) mark[a] = 1;
+  const weights = chosen.map((vi) => {
+    const m = D.versions[vi].members;
+    let inter = 0;
+    for (const a of m) inter += mark[a];
+    const uni = m.length + cons.length - inter;
+    return uni ? inter / uni : 0;
+  });
+  let W = weights.reduce((a, b) => a + b, 0);
+  const w = W > 0 ? weights : weights.map(() => 1);
+  if (W <= 0) W = w.length;
+  wsum.fill(0);
+  chosen.forEach((vi, j) => { for (const a of D.versions[vi].members) wsum[a] += w[j]; });
+  const res = [];
+  for (let a = 0; a < wsum.length; a++) if (wsum[a] > 0 && (wsum[a] / W) * 100 >= k - 1e-9) res.push(a);
+  return { set: res, weights: w.map((x) => x / W) };
+}
+
+// Застосувати метод до вибраних версій. chosen — номери версій.
+function applyMethod(m, D, chosen, S, buf) {
+  if (m === "median") return { count: median(chosen.map((i) => D.counts[i])) };
+  if (m === "trimmed") return { count: trimmedMean(chosen.map((i) => D.counts[i]), S.trim / 100) };
+  if (m === "vote") { const set = voteSet(D, chosen, S.k, buf.cnt); return { count: set.length, set }; }
+  if (m === "wvote") { const r = weightedVoteSet(D, chosen, S.k, buf.cnt, buf.mark, buf.wsum); return { count: r.set.length, set: r.set, weights: r.weights }; }
+}
+
+function listMetrics(set, D) {
+  if (!D.refMask) return null;
+  let tp = 0;
+  for (const a of set) tp += D.refMask[a];
+  const P = set.length ? tp / set.length : 0, R = D.refSize ? tp / D.refSize : 0;
+  return { tp, P, R, F1: P + R ? 2 * P * R / (P + R) : 0 };
+}
+
+/* ===================== Бутстреп: стабільність залежно від n ===================== */
+
+function bootstrap(m, D, S) {
+  const pool = METHODS[m].kind === "list" ? D.listIdx : D.versions.map((_, i) => i);
+  const N = pool.length;
+  const buf = { cnt: new Int32Array(D.U), mark: new Uint8Array(D.U), wsum: new Float64Array(D.U) };
+  const out = [];
+  for (let n = 1; n <= N; n++) {
+    // окремий генератор для кожного методу і кожного n: результат не залежить від того, які ще методи ввімкнено
+    const rng = makeRng(`${S.seed}|${m}|${n}`);
+    const vals = new Float64Array(S.reps);
+    let errSum = 0, relSum = 0, f1Sum = 0;
+    const chosen = new Array(n);
+    const perm = pool.slice();
+    for (let r = 0; r < S.reps; r++) {
+      if (S.mode === "with") {
+        for (let j = 0; j < n; j++) chosen[j] = pool[Math.floor(rng() * N)];
+      } else {
+        for (let j = 0; j < n; j++) {
+          const t = j + Math.floor(rng() * (N - j));
+          const tmp = perm[j]; perm[j] = perm[t]; perm[t] = tmp;
+          chosen[j] = perm[j];
+        }
+      }
+      const res = applyMethod(m, D, chosen, S, buf);
+      vals[r] = res.count;
+      if (D.refCount !== null) { const e = Math.abs(res.count - D.refCount); errSum += e; relSum += D.refCount ? e / D.refCount : 0; }
+      if (res.set && D.refMask) f1Sum += listMetrics(res.set, D).F1;
+    }
+    let sum = 0, mn = Infinity, mx = -Infinity;
+    for (const v of vals) { sum += v; if (v < mn) mn = v; if (v > mx) mx = v; }
+    const mean = sum / S.reps;
+    let ss = 0;
+    for (const v of vals) ss += (v - mean) ** 2;
+    const sd = S.reps > 1 ? Math.sqrt(ss / (S.reps - 1)) : 0;
+    out.push({
+      n, mean, sd, min: mn, max: mx, cv: mean ? sd / mean * 100 : 0,
+      mae: D.refCount !== null ? errSum / S.reps : null,
+      mape: D.refCount !== null ? relSum / S.reps * 100 : null,
+      f1: METHODS[m].kind === "list" && D.refMask ? f1Sum / S.reps : null,
+    });
+  }
+  return out;
+}
+
+// Найменше n, з якого розкид стає і залишається меншим за поріг
+function minStableN(rows, S) {
+  const ok = (r) => (S.thrUnit === "abs" ? r.sd : r.cv) < S.thr;
+  for (let i = 0; i < rows.length; i++) if (rows.slice(i).every(ok)) return rows[i].n;
+  return null;
+}
+
+/* ===================== Навчуваний агрегатор (логістична регресія) ===================== */
+
+function trainLogReg(X, y, rows, dim, epochs = 1500, lr = 0.5, l2 = 0.001) {
+  const w = new Float64Array(dim + 1);   // останній елемент — зсув (bias)
+  const g = new Float64Array(dim + 1);
+  const m = rows.length;
+  for (let ep = 0; ep < epochs; ep++) {
+    g.fill(0);
+    for (const i of rows) {
+      const x = X[i];
+      let z = w[dim];
+      for (let j = 0; j < dim; j++) z += w[j] * x[j];
+      const p = 1 / (1 + Math.exp(-z));
+      const d = p - y[i];
+      for (let j = 0; j < dim; j++) g[j] += d * x[j];
+      g[dim] += d;
+    }
+    for (let j = 0; j < dim; j++) w[j] -= lr * (g[j] / m + l2 * w[j]);
+    w[dim] -= lr * g[dim] / m;
+  }
+  return w;
+}
+const predictLR = (w, x) => { let z = w[x.length]; for (let j = 0; j < x.length; j++) z += w[j] * x[j]; return 1 / (1 + Math.exp(-z)); };
+
+function runML(D, S) {
+  const L = D.listIdx, dim = L.length;
+  const X = [], y = [];
+  for (let a = 0; a < D.U; a++) { X.push(new Uint8Array(dim)); y.push(D.refMask[a]); }
+  L.forEach((vi, j) => { for (const a of D.versions[vi].members) X[a][j] = 1; });
+
+  // перехресна перевірка на 5 частинах: модель оцінюється на адресах, яких не бачила під час навчання
+  const order = [...Array(D.U).keys()];
+  const rng = makeRng(`${S.seed}|ml`);
+  for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+  const K = Math.min(5, D.U);
+  const pred = new Float64Array(D.U);
+  for (let f = 0; f < K; f++) {
+    const train = order.filter((_, p) => p % K !== f), test = order.filter((_, p) => p % K === f);
+    const w = trainLogReg(X, y, train, dim);
+    for (const i of test) pred[i] = predictLR(w, X[i]);
+  }
+  const wAll = trainLogReg(X, y, order, dim);
+  const set = [];
+  for (let a = 0; a < D.U; a++) if (pred[a] >= 0.5) set.push(a);
+
+  const acc = (s) => { const inS = new Uint8Array(D.U); for (const a of s) inS[a] = 1; let c = 0; for (let a = 0; a < D.U; a++) c += inS[a] === y[a] ? 1 : 0; return c / D.U; };
+  return { set, count: set.length, weights: Array.from(wAll.slice(0, dim)), bias: wAll[dim], acc: acc(set), metrics: listMetrics(set, D), accOf: acc };
+}
+
+/* ===================== Головне обчислення ===================== */
+
+function readRunSettings() {
+  const s = readSettings();
+  return {
+    raw: s,
+    k: Math.min(100, Math.max(1, Number(s.k) || 50)),
+    trim: Math.min(49, Math.max(0, Number(s.trim) || 0)),
+    reps: Math.min(100000, Math.max(10, Math.round(Number(s.reps) || 1000))),
+    mode: s["boot-mode"],
+    seed: s.seed.trim() || "12345",
+    thr: Number(s.thr) || 0,
+    thrUnit: s["thr-unit"],
+    band: s.band,
+    methods: Object.keys(METHODS).filter((m) => s["m-" + m]),
+    ml: s["m-ml"],
+  };
+}
+
+$("btn-run").addEventListener("click", () => {
+  if (!state.versions.length) return setStatus("status-run", "Спершу додайте версії першого рівня.", "err");
+  const S = readRunSettings();
+  if (!S.methods.length && !S.ml) return setStatus("status-run", "Оберіть хоча б один метод.", "err");
+  setStatus("status-run", "Обчислюю…");
+  $("btn-run").disabled = true;
+  setTimeout(() => {
+    try {
+      const t0 = performance.now();
+      last = compute(S);
+      renderAll(last);
+      setStatus("status-run", `Готово за ${fmt((performance.now() - t0) / 1000, 1)} с. Зерно: ${S.seed}.`, "ok");
+      $("results").classList.remove("hidden");
+    } catch (err) {
+      console.error(err);
+      setStatus("status-run", "Помилка: " + err.message, "err");
+    }
+    $("btn-run").disabled = false;
+  }, 30);
+});
+
+function compute(S) {
+  const D = prepare(S.raw);
+  const all = D.versions.map((_, i) => i);
+  const buf = { cnt: new Int32Array(D.U), mark: new Uint8Array(D.U), wsum: new Float64Array(D.U) };
+  const notes = [];
+  const methods = S.methods.filter((m) => {
+    if (METHODS[m].kind === "list" && !D.listIdx.length) { notes.push(`«${METHODS[m].name}» пропущено: немає версій зі списками.`); return false; }
+    return true;
+  });
+
+  const full = {};
+  for (const m of methods) {
+    const chosen = METHODS[m].kind === "list" ? D.listIdx : all;
+    const r = applyMethod(m, D, chosen, S, buf);
+    r.metrics = r.set ? listMetrics(r.set, D) : null;
+    full[m] = r;
+  }
+
+  const boot = {}, minN = {};
+  for (const m of methods) { boot[m] = bootstrap(m, D, S); minN[m] = minStableN(boot[m], S); }
+
+  let ml = null;
+  if (S.ml) {
+    if (!D.refMask) notes.push("Навчуваний агрегатор пропущено: потрібен еталонний список адрес.");
+    else if (D.listIdx.length < 2) notes.push("Навчуваний агрегатор пропущено: потрібно щонайменше 2 версії зі списками.");
+    else ml = runML(D, S);
+  }
+
+  return { S, D, methods, full, boot, minN, ml, notes, meta: readMeta() };
+}
+
+/* ===================== Таблиці та експорт CSV ===================== */
+
+function renderTable(containerId, tableId, head, rows, file, opts = {}) {
+  tables[tableId] = { head, rows, file };
+  const left = opts.left || [];
+  const th = head.map((h, i) => `<th class="${left.includes(i) ? "l" : ""}">${esc(h)}</th>`).join("");
+  const body = rows.map((r) => "<tr>" + r.map((c, i) => `<td class="${left.includes(i) ? "l" : ""}">${esc(typeof c === "number" ? fmtCell(c) : c)}</td>`).join("") + "</tr>").join("");
+  $(containerId).innerHTML = `<table><thead><tr>${th}</tr></thead><tbody>${body}</tbody></table>
+    <div class="row"><button class="secondary small" data-csv="${tableId}">Таблицю в CSV</button></div>`;
+}
+const fmtCell = (x) => Number.isInteger(x) ? fmt0(x) : fmt(x, 2);
+
+document.addEventListener("click", (e) => {
+  const id = e.target.dataset?.csv;
+  if (id && tables[id]) {
+    const t = tables[id];
+    const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const cell = (v) => typeof v === "number" ? String(Math.round(v * 10000) / 10000).replace(".", ",") : v;
+    const lines = [t.head.map(q).join(";")].concat(t.rows.map((r) => r.map((v) => q(cell(v))).join(";")));
+    download(t.file, "﻿" + lines.join("\r\n"), "text/csv;charset=utf-8");
+  }
+  const png = e.target.dataset?.png;
+  if (png && charts[png]) {
+    const c = charts[png].canvas;
+    c.toBlob((b) => download(e.target.dataset.name, b, "image/png"), "image/png");
+  }
+});
+
+/* ===================== Показ результатів ===================== */
+
+const numOrDash = (x) => x === null || x === undefined ? "—" : x;
+
+function renderAll(R) {
+  const { D, S } = R;
+
+  // --- нормалізація
+  const lists = D.versions.filter((v) => v.type === "list");
+  const merged = lists.reduce((s, v) => s + v.raw - v.unique, 0);
+  $("norm-summary").innerHTML = lists.length
+    ? `Різних записів у всіх списках до нормалізації: <b>${fmt0(D.rawDistinct)}</b>, після: <b>${fmt0(D.U - (D.refMask ? countOnlyRef(D) : 0))}</b> — об'єднано <b>${fmt0(D.rawDistinct - (D.U - (D.refMask ? countOnlyRef(D) : 0)))}</b>. Повторів усередині версій прибрано: <b>${fmt0(merged)}</b>.`
+    : "Немає версій зі списками.";
+  renderTable("norm-table", "t-norm", ["Версія", "Записів", "Унікальних після нормалізації", "Об'єднано"],
+    lists.map((v) => [v.name, v.raw, v.unique, v.raw - v.unique]), "normalizatsiia.csv", { left: [0] });
+  const ex = [];
+  D.variants.forEach((set, i) => { if (set.size > 1) ex.push([D.display[i], [...set].join("  |  ")]); });
+  renderTable("norm-examples", "t-norm-ex", ["Адреса", "Варіанти запису, що злилися"], ex, "obiednani_zapysy.csv", { left: [0, 1] });
+
+  // --- підсумки на всіх версіях
+  const sumRows = R.methods.map((m) => {
+    const f = R.full[m], b = R.boot[m], lastRow = b[b.length - 1];
+    const e = D.refCount !== null ? f.count - D.refCount : null;
+    return [METHODS[m].name, round2(f.count), b.length, lastRow ? round2(lastRow.sd) : null, R.minN[m] ?? "не досягнуто",
+      e, D.refCount ? round2(Math.abs(e) / D.refCount * 100) : null,
+      f.metrics ? round3(f.metrics.P) : null, f.metrics ? round3(f.metrics.R) : null, f.metrics ? round3(f.metrics.F1) : null].map(numOrDash);
+  });
+  if (R.ml) {
+    const mm = R.ml.metrics, e = D.refCount !== null ? R.ml.count - D.refCount : null;
+    sumRows.push(["Навчуваний агрегатор", R.ml.count, D.listIdx.length, "—", "—", numOrDash(e), D.refCount ? round2(Math.abs(e) / D.refCount * 100) : "—", round3(mm.P), round3(mm.R), round3(mm.F1)]);
+  }
+  renderTable("summary-table", "t-summary",
+    ["Метод", "Результат (адрес)", "Версій", `SD при n = N`, "Мін. достатнє n", "Похибка, адрес", "Похибка, %", "Precision", "Recall", "F1"],
+    sumRows, "pidsumky_metodiv.csv", { left: [0] });
+  if (R.notes.length) $("summary-table").insertAdjacentHTML("afterbegin", `<p class="status err">${R.notes.map(esc).join("<br>")}</p>`);
+
+  // --- консенсусний список
+  const cons = R.full.vote || R.full.wvote;
+  if (cons) {
+    const votes = new Int32Array(D.U);
+    for (const vi of D.listIdx) for (const a of D.versions[vi].members) votes[a]++;
+    const label = R.full.vote ? "голосування" : "зважене голосування";
+    renderTable("consensus-table", "t-consensus", ["№", "Адреса", "Знайшли версій", "В еталоні"],
+      cons.set.map((a, i) => [i + 1, D.display[a], `${votes[a]} з ${D.listIdx.length}`, D.refMask ? (D.refMask[a] ? "так" : "ні") : "—"]),
+      "konsensus.csv", { left: [1] });
+    $("consensus-table").insertAdjacentHTML("afterbegin", `<p class="muted">Метод: ${label}, поріг k = ${S.k}%. Адрес: ${cons.set.length}.</p>`);
+  } else $("consensus-table").innerHTML = `<p class="muted">Увімкніть голосування, щоб отримати список.</p>`;
+
+  // --- навчуваний агрегатор
+  if (R.ml) {
+    const accVote = R.full.vote ? R.ml.accOf(R.full.vote.set) : null;
+    const accW = R.full.wvote ? R.ml.accOf(R.full.wvote.set) : null;
+    const rows = [["Навчуваний агрегатор (перехресна перевірка, 5 частин)", R.ml.acc, R.ml.metrics.P, R.ml.metrics.R, R.ml.metrics.F1, R.ml.count]];
+    if (R.full.vote) rows.push(["Голосування", accVote, R.full.vote.metrics.P, R.full.vote.metrics.R, R.full.vote.metrics.F1, R.full.vote.count]);
+    if (R.full.wvote) rows.push(["Зважене голосування", accW, R.full.wvote.metrics.P, R.full.wvote.metrics.R, R.full.wvote.metrics.F1, R.full.wvote.count]);
+    $("ml-block").innerHTML = `<h3>Навчуваний агрегатор проти голосування</h3><div id="ml-table" class="table-wrap"></div>
+      <h3>Ваги версій у навченій моделі</h3><div id="ml-w" class="table-wrap"></div>`;
+    renderTable("ml-table", "t-ml", ["Метод", "Точність (accuracy)", "Precision", "Recall", "F1", "Адрес"],
+      rows.map((r) => [r[0], round3(r[1]), round3(r[2]), round3(r[3]), round3(r[4]), r[5]]), "navchuvanyi_ahrehator.csv", { left: [0] });
+    renderTable("ml-w", "t-ml-w", ["Версія", "Вага"],
+      D.listIdx.map((vi, j) => [D.versions[vi].name, round3(R.ml.weights[j])]).concat([["зсув (bias)", round3(R.ml.bias)]]), "vahy_versii.csv", { left: [0] });
+    $("ml-block").insertAdjacentHTML("beforeend", `<p class="muted">Точність рахується по всіх адресах, які знайшла хоч одна версія або є в еталоні (${D.U}).</p>`);
+  } else $("ml-block").innerHTML = "";
+
+  // --- стабільність
+  $("minn").innerHTML = R.methods.map((m) =>
+    `<div><span class="pill" style="background:${METHODS[m].color}22;color:${METHODS[m].color}">${METHODS[m].name}</span> мінімальна достатня кількість версій: <b>${R.minN[m] ?? "не досягнуто"}</b></div>`).join("") +
+    `<p class="muted">Поріг: ${S.thrUnit === "abs" ? `стандартне відхилення < ${S.thr} адрес` : `коефіцієнт варіації < ${S.thr}%`}. Повторів: ${S.reps}, вибір ${S.mode === "with" ? "з поверненням" : "без повернення"}, зерно ${esc(S.seed)}.</p>`;
+  const stabRows = [];
+  for (const m of R.methods) for (const r of R.boot[m]) stabRows.push([METHODS[m].name, r.n, round2(r.mean), round2(r.sd), r.min, r.max, round2(r.cv),
+    numOrDash(r.mae === null ? null : round2(r.mae)), numOrDash(r.mape === null ? null : round2(r.mape)), numOrDash(r.f1 === null ? null : round3(r.f1))]);
+  renderTable("stab-table", "t-stab", ["Метод", "n", "Середнє", "SD", "Мін", "Макс", "CV, %", "Сер. абс. похибка", "Сер. відн. похибка, %", "Сер. F1"],
+    stabRows, "stabilnist.csv", { left: [0] });
+  drawStability(R);
+
+  // --- еталон
+  const hasRef = D.refCount !== null;
+  $("ref-none").classList.toggle("hidden", hasRef);
+  $("ref-results").classList.toggle("hidden", !hasRef);
+  if (hasRef) {
+    renderTable("ver-err-table", "t-ver-err", ["Версія", "Адрес", "Похибка, адрес", "Похибка, %", "Precision", "Recall", "F1"],
+      D.versions.map((v) => {
+        const met = v.type === "list" ? listMetrics(Array.from(v.members), D) : null;
+        const e = v.count - D.refCount;
+        return [v.name, v.count, e, D.refCount ? round2(Math.abs(e) / D.refCount * 100) : "—",
+          met ? round3(met.P) : "—", met ? round3(met.R) : "—", met ? round3(met.F1) : "—"];
+      }), "pokhybky_versii.csv", { left: [0] });
+    const mRows = sumRows.map((r) => [r[0], r[1], r[5], r[6], r[7], r[8], r[9]]);
+    renderTable("meth-err-table", "t-meth-err", ["Метод", "Результат", "Похибка, адрес", "Похибка, %", "Precision", "Recall", "F1"],
+      mRows, "pokhybky_metodiv.csv", { left: [0] });
+    $("ver-err-table").insertAdjacentHTML("afterbegin", `<p class="muted">Еталон: ${D.refCount} адрес${state.reference.count !== null ? " (введене число)" : " (з еталонного списку після нормалізації)"}. Похибка зі знаком: «+» — версія знайшла більше, ніж в еталоні.</p>`);
+    drawError(R);
+  }
+  $("report").value = "";
+}
+
+function countOnlyRef(D) {
+  // адреси, які є лише в еталоні й не знайдені жодною версією
+  const found = new Uint8Array(D.U);
+  for (const vi of D.listIdx) for (const a of D.versions[vi].members) found[a] = 1;
+  let c = 0;
+  for (let a = 0; a < D.U; a++) if (!found[a]) c++;
+  return c;
+}
+const round2 = (x) => Math.round(x * 100) / 100;
+const round3 = (x) => Math.round(x * 1000) / 1000;
+
+/* ===================== Графіки ===================== */
+
+const whiteBg = {
+  id: "whiteBg",
+  beforeDraw(chart) {
+    const { ctx } = chart;
+    ctx.save(); ctx.globalCompositeOperation = "destination-over";
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, chart.width, chart.height); ctx.restore();
+  },
+};
+
+function makeChart(id, config) {
+  if (typeof Chart === "undefined") {
+    $(id).parentElement.innerHTML = `<p class="status err">Бібліотека графіків не завантажилась (потрібен інтернет). Таблиці нижче працюють.</p>`;
+    return;
+  }
+  if (charts[id]) charts[id].destroy();
+  config.plugins = [whiteBg];
+  charts[id] = new Chart($(id), config);
+}
+
+function drawStability(R) {
+  const maxN = Math.max(...R.methods.map((m) => R.boot[m].length), 1);
+  const labels = Array.from({ length: maxN }, (_, i) => i + 1);
+  const datasets = [];
+  for (const m of R.methods) {
+    const c = METHODS[m].color;
+    const rows = R.boot[m];
+    const at = (f) => labels.map((n) => rows[n - 1] ? f(rows[n - 1]) : null);
+    const lo = R.S.band === "sd" ? (r) => r.mean - r.sd : (r) => r.min;
+    const hi = R.S.band === "sd" ? (r) => r.mean + r.sd : (r) => r.max;
+    datasets.push({ label: METHODS[m].name + " (верх)", data: at(hi), borderWidth: 0, pointRadius: 0, fill: false, _band: true });
+    datasets.push({ label: METHODS[m].name + " (низ)", data: at(lo), borderWidth: 0, pointRadius: 0, fill: "-1", backgroundColor: c + "26", _band: true });
+    datasets.push({ label: METHODS[m].name, data: at((r) => r.mean), borderColor: c, backgroundColor: c, borderWidth: 2, pointRadius: 3, fill: false });
+  }
+  if (R.D.refCount !== null) datasets.push({ label: "Еталон", data: labels.map(() => R.D.refCount), borderColor: "#111", borderDash: [6, 4], borderWidth: 1.5, pointRadius: 0, fill: false });
+  makeChart("chart-stab", {
+    type: "line",
+    data: { labels, datasets },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { labels: { filter: (item, data) => !data.datasets[item.datasetIndex]._band } },
+        tooltip: { filter: (item) => !item.dataset._band },
+        title: { display: true, text: `Підсумкове число адрес залежно від кількості версій (розкид: ${R.S.band === "sd" ? "± SD" : "мін–макс"})` },
+      },
+      scales: { x: { title: { display: true, text: "Кількість версій n" } }, y: { title: { display: true, text: "Число адрес" } } },
+    },
+  });
+}
+
+function drawError(R) {
+  const maxN = Math.max(...R.methods.map((m) => R.boot[m].length), 1);
+  const labels = Array.from({ length: maxN }, (_, i) => i + 1);
+  const datasets = R.methods.map((m) => ({
+    label: METHODS[m].name, data: labels.map((n) => R.boot[m][n - 1] ? R.boot[m][n - 1].mape : null),
+    borderColor: METHODS[m].color, backgroundColor: METHODS[m].color, borderWidth: 2, pointRadius: 3,
+  }));
+  makeChart("chart-err", {
+    type: "line",
+    data: { labels, datasets },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: { title: { display: true, text: "Середня відносна похибка кількості адрес відносно еталона" } },
+      scales: { x: { title: { display: true, text: "Кількість версій n" } }, y: { beginAtZero: true, title: { display: true, text: "Похибка, %" } } },
+    },
+  });
+}
+
+/* ===================== Звіт ===================== */
+
+$("btn-report").addEventListener("click", () => {
+  if (!last) { $("report").value = "Спершу натисніть «Обчислити»."; return; }
+  $("report").value = makeReport(last);
+});
+$("btn-report-copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText($("report").value); } catch { $("report").select(); document.execCommand("copy"); }
+});
+$("btn-report-txt").addEventListener("click", () => download("zvit.txt", $("report").value, "text/plain;charset=utf-8"));
+
+function makeReport(R) {
+  const { D, S, meta } = R;
+  const L = [];
+  const n = D.versions.length, nl = D.listIdx.length;
+  const counts = D.counts;
+  L.push("ЗВІТ ПРО ЕКСПЕРИМЕНТ: двошарова модель підрахунку адрес");
+  L.push("");
+  L.push(`Центр кола: ${meta.coords || "не вказано"}; радіус: ${meta.radius ? meta.radius + " м" : "не вказано"}; дата: ${meta.date || "не вказано"}.`);
+  if (meta.note) L.push(`Примітка: ${meta.note}.`);
+  L.push("");
+  L.push("1. Перший рівень (незалежні версії)");
+  L.push(`Кількість версій: ${n} (зі списками адрес — ${nl}, лише з числом — ${n - nl}).`);
+  L.push(`Кількість адрес у версіях: від ${Math.min(...counts)} до ${Math.max(...counts)}, медіана ${round2(median(counts))}` +
+    ` (${S.raw["count-src"] === "norm" ? "кількість після нормалізації" : "кількість, яку видала версія"}).`);
+  L.push("За версіями: " + D.versions.map((v) => `${v.name} — ${v.count}`).join("; ") + ".");
+  if (nl) {
+    const merged = D.versions.filter((v) => v.type === "list").reduce((s, v) => s + v.raw - v.unique, 0);
+    L.push(`Нормалізація адрес (нижній регістр, пробіли, тип вулиці — ${S.raw["norm-type"] === "unify" ? "уніфіковано" : "прибрано"}, номери будинків уніфіковано${S.raw["norm-city"] ? ", з урахуванням населеного пункту" : ", без урахування населеного пункту"}): ` +
+      `усередині версій об'єднано ${merged} повторних записів; у всіх версіях разом знайдено ${D.U - (D.refMask ? countOnlyRef(D) : 0)} різних адрес.`);
+  }
+  L.push("");
+  L.push("2. Другий рівень (агрегація)");
+  for (const m of R.methods) {
+    const f = R.full[m];
+    let s = `${METHODS[m].name}: ${round2(f.count)} адрес`;
+    if (m === "trimmed") s += ` (відкинуто по ${S.trim}% найбільших і найменших значень)`;
+    if (m === "vote") s += ` (поріг k = ${S.k}%)`;
+    if (m === "wvote") s += ` (поріг k = ${S.k}%, вага версії — індекс Жаккара зі списком простого голосування)`;
+    L.push("– " + s + ".");
+  }
+  L.push("");
+  L.push("3. Стабільність залежно від кількості версій");
+  L.push(`Метод: бутстреп, ${S.reps} повторів для кожного n від 1 до N, вибір версій ${S.mode === "with" ? "з поверненням" : "без повернення"}; зерно генератора випадкових чисел: ${S.seed}.`);
+  L.push(`Критерій стабільності: ${S.thrUnit === "abs" ? `стандартне відхилення менше ${S.thr} адрес` : `коефіцієнт варіації менше ${S.thr}%`} для цього n і всіх більших.`);
+  for (const m of R.methods) {
+    const b = R.boot[m], N = b.length;
+    const r1 = b[0], rN = b[N - 1];
+    L.push(`– ${METHODS[m].name}: мінімальна достатня кількість версій — ${R.minN[m] ?? `не досягнуто при N = ${N}`}; ` +
+      `SD при n = 1: ${round2(r1.sd)} (CV ${round2(r1.cv)}%), при n = ${N}: ${round2(rN.sd)} (CV ${round2(rN.cv)}%).`);
+  }
+  if (D.refCount !== null) {
+    L.push("");
+    L.push("4. Порівняння з еталоном");
+    L.push(`Еталон: ${D.refCount} адрес${state.reference.count !== null ? " (введене число)" : " (еталонний список)"}.`);
+    const errs = D.versions.map((v) => Math.abs(v.count - D.refCount));
+    L.push(`Абсолютна похибка окремих версій: від ${Math.min(...errs)} до ${Math.max(...errs)} адрес (середня ${round2(errs.reduce((a, b) => a + b, 0) / errs.length)}, ` +
+      `або ${round2(errs.reduce((a, b) => a + b, 0) / errs.length / (D.refCount || 1) * 100)}%).`);
+    for (const m of R.methods) {
+      const f = R.full[m], e = f.count - D.refCount;
+      let s = `– ${METHODS[m].name}: похибка ${round2(e)} адрес (${round2(Math.abs(e) / (D.refCount || 1) * 100)}%)`;
+      if (f.metrics) s += `; precision ${round3(f.metrics.P)}, recall ${round3(f.metrics.R)}, F1 ${round3(f.metrics.F1)}`;
+      L.push(s + ".");
+    }
+    if (R.ml) {
+      L.push(`– Навчуваний агрегатор (логістична регресія, перехресна перевірка на 5 частинах): ${R.ml.count} адрес; точність ${round3(R.ml.acc)}, ` +
+        `precision ${round3(R.ml.metrics.P)}, recall ${round3(R.ml.metrics.R)}, F1 ${round3(R.ml.metrics.F1)}.` +
+        (R.full.vote ? ` Для порівняння, точність голосування — ${round3(R.ml.accOf(R.full.vote.set))}.` : ""));
+    }
+  }
+  if (R.notes.length) { L.push(""); L.push("Примітки: " + R.notes.join(" ")); }
+  L.push("");
+  L.push("При тому самому зерні та тих самих даних і налаштуваннях результати відтворюються точно.");
+  return L.join("\n");
+}
+
+/* ===================== Старт ===================== */
+$("date").value = new Date().toISOString().slice(0, 10);
+renderVersions();
+renderRefStatus();
+</script>
+</body>
+</html>
