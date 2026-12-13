@@ -88,8 +88,16 @@
   <h2>2. Версії першого рівня</h2>
   <fieldset style="margin-bottom:12px">
     <legend>Автоматично: ваші програми map, map_test … map_test9</legend>
-    <p class="muted">Стенд один раз завантажує будинки з OpenStreetMap для кола з розділу 1 і проганяє ці дані через логіку підрахунку кожної програми. Кожна програма стає версією першого рівня.</p>
-    <div id="auto-list" class="methods"></div>
+    <p class="muted">Стенд один раз завантажує будинки з OpenStreetMap для кола з розділу 1. Далі кожна версія рахує адреси по-своєму. «Мої 10 програм» — точна логіка map, map_test…map_test9. «Згенеровані версії» — N версій, кожна з яких випадково поєднує ті самі рішення, якими відрізняються ваші програми (як прибирати дублікати, як рахувати центр будинку тощо), з такою самою частотою, як у 10 програмах. Зерно — з розділу 4.</p>
+    <div class="grid">
+      <label>Що рахувати<select id="auto-mode">
+        <option value="gen">згенеровані версії (модель N сесій ШІ)</option>
+        <option value="programs">лише мої 10 програм</option>
+        <option value="both">10 програм + згенеровані версії</option>
+      </select></label>
+      <label>Кількість згенерованих версій N<input id="auto-n" type="number" min="1" max="1000" step="1" value="100"></label>
+    </div>
+    <div id="auto-list" class="methods" style="margin-top:8px"></div>
     <div class="row">
       <button id="btn-auto" class="big">Порахувати автоматично</button>
       <label class="inline"><input type="checkbox" id="auto-run" checked> одразу обчислити другий рівень</label>
@@ -764,12 +772,19 @@ function listMetrics(set, D) {
 
 /* ===================== Бутстреп: стабільність залежно від n ===================== */
 
+// Для великої кількості версій рахуємо не кожне n, а 1…10, далі з кроком 5 (і 10 після 50) — інакше задовго
+function nValues(N) {
+  const ns = [];
+  for (let n = 1; n <= N; n++) if (N <= 30 || n <= 10 || (n <= 50 && n % 5 === 0) || n % 10 === 0 || n === N) ns.push(n);
+  return ns;
+}
+
 function bootstrap(m, D, S) {
   const pool = METHODS[m].kind === "list" ? D.listIdx : D.versions.map((_, i) => i);
   const N = pool.length;
   const buf = { cnt: new Int32Array(D.U), mark: new Uint8Array(D.U), wsum: new Float64Array(D.U) };
   const out = [];
-  for (let n = 1; n <= N; n++) {
+  for (const n of nValues(N)) {
     // окремий генератор для кожного методу і кожного n: результат не залежить від того, які ще методи ввімкнено
     const rng = makeRng(`${S.seed}|${m}|${n}`);
     const vals = new Float64Array(S.reps);
@@ -987,7 +1002,7 @@ function renderAll(R) {
   const sumRows = R.methods.map((m) => {
     const f = R.full[m], b = R.boot[m], lastRow = b[b.length - 1];
     const e = D.refCount !== null ? f.count - D.refCount : null;
-    return [METHODS[m].name, round2(f.count), b.length, lastRow ? round2(lastRow.sd) : null, R.minN[m] ?? "не досягнуто",
+    return [METHODS[m].name, round2(f.count), lastRow ? lastRow.n : 0, lastRow ? round2(lastRow.sd) : null, R.minN[m] ?? "не досягнуто",
       e, D.refCount ? round2(Math.abs(e) / D.refCount * 100) : null,
       f.metrics ? round3(f.metrics.P) : null, f.metrics ? round3(f.metrics.R) : null, f.metrics ? round3(f.metrics.F1) : null].map(numOrDash);
   });
@@ -1092,14 +1107,18 @@ function makeChart(id, config) {
   charts[id] = new Chart($(id), config);
 }
 
+function nLabels(R) {
+  return [...new Set(R.methods.flatMap((m) => R.boot[m].map((r) => r.n)))].sort((a, b) => a - b);
+}
+const rowAt = (rows, n) => rows.find((r) => r.n === n);
+
 function drawStability(R) {
-  const maxN = Math.max(...R.methods.map((m) => R.boot[m].length), 1);
-  const labels = Array.from({ length: maxN }, (_, i) => i + 1);
+  const labels = nLabels(R);
   const datasets = [];
   for (const m of R.methods) {
     const c = METHODS[m].color;
     const rows = R.boot[m];
-    const at = (f) => labels.map((n) => rows[n - 1] ? f(rows[n - 1]) : null);
+    const at = (f) => labels.map((n) => { const r = rowAt(rows, n); return r ? f(r) : null; });
     const lo = R.S.band === "sd" ? (r) => r.mean - r.sd : (r) => r.min;
     const hi = R.S.band === "sd" ? (r) => r.mean + r.sd : (r) => r.max;
     datasets.push({ label: METHODS[m].name + " (верх)", data: at(hi), borderWidth: 0, pointRadius: 0, fill: false, _band: true });
@@ -1124,10 +1143,9 @@ function drawStability(R) {
 }
 
 function drawError(R) {
-  const maxN = Math.max(...R.methods.map((m) => R.boot[m].length), 1);
-  const labels = Array.from({ length: maxN }, (_, i) => i + 1);
+  const labels = nLabels(R);
   const datasets = R.methods.map((m) => ({
-    label: METHODS[m].name, data: labels.map((n) => R.boot[m][n - 1] ? R.boot[m][n - 1].mape : null),
+    label: METHODS[m].name, data: labels.map((n) => { const r = rowAt(R.boot[m], n); return r ? r.mape : null; }),
     borderColor: METHODS[m].color, backgroundColor: METHODS[m].color, borderWidth: 2, pointRadius: 3,
   }));
   makeChart("chart-err", {
@@ -1165,9 +1183,13 @@ function makeReport(R) {
   L.push("");
   L.push("1. Перший рівень (незалежні версії)");
   L.push(`Кількість версій: ${n} (зі списками адрес — ${nl}, лише з числом — ${n - nl}).`);
+  const nGen = state.versions.filter((v) => v.auto && /^Г\d+$/.test(v.name)).length;
+  const nProg = state.versions.filter((v) => v.auto && !/^Г\d+$/.test(v.name)).length;
+  if (nProg) L.push(`З них ${nProg} — програми, створені в незалежних сесіях ШІ (map, map_test…map_test9), запущені на одному завантаженні даних OpenStreetMap.`);
+  if (nGen) L.push(`З них ${nGen} — згенеровані версії: модель розкиду між незалежними сесіями ШІ. Кожна версія випадково поєднує 7 рішень, якими відрізняються 10 справжніх програм, з тією самою частотою, що й у них (зерно ${S.seed}). Це не справжні сесії ШІ.`);
   L.push(`Кількість адрес у версіях: від ${Math.min(...counts)} до ${Math.max(...counts)}, медіана ${round2(median(counts))}` +
     ` (${S.raw["count-src"] === "norm" ? "кількість після нормалізації" : "кількість, яку видала версія"}).`);
-  L.push("За версіями: " + D.versions.map((v) => `${v.name} — ${v.count}`).join("; ") + ".");
+  if (n <= 20) L.push("За версіями: " + D.versions.map((v) => `${v.name} — ${v.count}`).join("; ") + ".");
   if (nl) {
     const merged = D.versions.filter((v) => v.type === "list").reduce((s, v) => s + v.raw - v.unique, 0);
     L.push(`Нормалізація адрес (нижній регістр, пробіли, тип вулиці — ${S.raw["norm-type"] === "unify" ? "уніфіковано" : "прибрано"}, номери будинків уніфіковано${S.raw["norm-city"] ? ", з урахуванням населеного пункту" : ", без урахування населеного пункту"}): ` +
@@ -1185,11 +1207,11 @@ function makeReport(R) {
   }
   L.push("");
   L.push("3. Стабільність залежно від кількості версій");
-  L.push(`Метод: бутстреп, ${S.reps} повторів для кожного n від 1 до N, вибір версій ${S.mode === "with" ? "з поверненням" : "без повернення"}; зерно генератора випадкових чисел: ${S.seed}.`);
+  L.push(`Метод: бутстреп, ${S.reps} повторів для кожного n ${D.versions.length > 30 ? "(1…10, далі з кроком 5 до 50 і з кроком 10 після 50)" : "від 1 до N"}, вибір версій ${S.mode === "with" ? "з поверненням" : "без повернення"}; зерно генератора випадкових чисел: ${S.seed}.`);
   L.push(`Критерій стабільності: ${S.thrUnit === "abs" ? `стандартне відхилення менше ${S.thr} адрес` : `коефіцієнт варіації менше ${S.thr}%`} для цього n і всіх більших.`);
   for (const m of R.methods) {
-    const b = R.boot[m], N = b.length;
-    const r1 = b[0], rN = b[N - 1];
+    const b = R.boot[m];
+    const r1 = b[0], rN = b[b.length - 1], N = rN.n;
     L.push(`– ${METHODS[m].name}: мінімальна достатня кількість версій — ${R.minN[m] ?? `не досягнуто при N = ${N}`}; ` +
       `SD при n = 1: ${round2(r1.sd)} (CV ${round2(r1.cv)}%), при n = ${N}: ${round2(rN.sd)} (CV ${round2(rN.cv)}%).`);
   }
@@ -1512,25 +1534,151 @@ const AUTO_VERSIONS = [
   } },
 ];
 
+/* ----- Генератор версій: випадкові комбінації виборів, якими відрізняються 10 програм ----- */
+
+// Кожен вибір має варіанти й частоту, з якою він трапився серед 10 справжніх програм (осн, т1…т9)
+const CHOICES = [
+  { key: "center", title: "центр будівлі", opts: [
+    { v: "bbox", w: 9, label: "центр рамки (Overpass)" },
+    { v: "mean", w: 1, label: "середнє вершин, без relation (OSM API)" } ] },
+  { key: "round", title: "відстань", opts: [
+    { v: false, w: 9, label: "точна" },
+    { v: true, w: 1, label: "округлена до метра" } ] },
+  { key: "earth", title: "радіус Землі", opts: [
+    { v: 6371008.8, w: 9, label: "6371008,8 м" },
+    { v: 6371000, w: 1, label: "6371000 м" } ] },
+  { key: "street", title: "вулиця", opts: [
+    { v: "streetOrPlace", w: 9, label: "addr:street або addr:place" },
+    { v: "streetOnly", w: 1, label: "лише addr:street" } ] },
+  { key: "city", title: "населений пункт", opts: [
+    { v: "A", w: 2, label: "city / place при вулиці / village / town" },
+    { v: "B", w: 3, label: "city / village / town / hamlet" },
+    { v: "C", w: 1, label: "city / town / village / hamlet / suburb" },
+    { v: "D", w: 2, label: "city / town / village / hamlet / place без вулиці" },
+    { v: "E", w: 1, label: "city / village / town / hamlet / place при вулиці" },
+    { v: "F", w: 1, label: "city / place" } ] },
+  { key: "guess", title: "вгадування пункту", opts: [
+    { v: "none", w: 8, label: "не вгадувати" },
+    { v: "near5", w: 1, label: "найближчий place до 5 км" },
+    { v: "nearest", w: 1, label: "найближчий place" } ] },
+  { key: "dedup", title: "дублікати", opts: [
+    { v: "none", w: 1, label: "не прибирати" },
+    { v: "exact", w: 1, label: "точний збіг" },
+    { v: "lower", w: 4, label: "збіг без регістру" },
+    { v: "lowerSpace", w: 2, label: "збіг без регістру й зайвих пробілів" },
+    { v: "keepNoStreet", w: 1, label: "без регістру, крім адрес без вулиці" },
+    { v: "near50", w: 1, label: "та сама адреса ближче 50 м" } ] },
+];
+
+function pickWeighted(rng, opts) {
+  const total = opts.reduce((s, o) => s + o.w, 0);
+  let x = rng() * total;
+  for (const o of opts) { if ((x -= o.w) < 0) return o; }
+  return opts[opts.length - 1];
+}
+
+function generateConfigs(N, seed) {
+  const rng = makeRng(`${seed}|versii`);
+  const out = [];
+  for (let i = 0; i < N; i++) {
+    const cfg = {}, desc = [];
+    for (const ch of CHOICES) { const o = pickWeighted(rng, ch.opts); cfg[ch.key] = o.v; desc.push(`${ch.title}: ${o.label}`); }
+    out.push({ cfg, desc: desc.join("; ") });
+  }
+  return out;
+}
+
+function cityOf(t, mode) {
+  const s = t["addr:street"], p = t["addr:place"];
+  switch (mode) {
+    case "A": return t["addr:city"] || (s ? p : "") || t["addr:village"] || t["addr:town"] || "";
+    case "B": return t["addr:city"] || t["addr:village"] || t["addr:town"] || t["addr:hamlet"] || "";
+    case "C": return t["addr:city"] || t["addr:town"] || t["addr:village"] || t["addr:hamlet"] || t["addr:suburb"] || "";
+    case "D": return t["addr:city"] || t["addr:town"] || t["addr:village"] || t["addr:hamlet"] || (!s ? p : "") || "";
+    case "E": return t["addr:city"] || t["addr:village"] || t["addr:town"] || t["addr:hamlet"] || (s && p) || "";
+    case "F": return t["addr:city"] || p || "";
+  }
+  return "";
+}
+
+function runConfig(D, lat, lon, r, cfg) {
+  const dist = (a, b, c, d) => hav(cfg.earth, a, b, c, d);
+  const places = D.places.filter((p) => p.tags && p.tags.place && (p.tags["name:uk"] || p.tags.name))
+    .map((p) => ({ name: p.tags["name:uk"] || p.tags.name, lat: p.lat, lon: p.lon }));
+  const rows = [];
+  for (const el of D.addr) {
+    let la, lo;
+    if (cfg.center === "mean") {
+      if (el.type === "relation") continue;
+      if (el.type === "node") { la = el.lat; lo = el.lon; } else if (el.mean) { la = el.mean.lat; lo = el.mean.lon; } else continue;
+    } else [la, lo] = llOf(el);
+    if (la == null || lo == null) continue;
+    let d = dist(lat, lon, la, lo);
+    if (cfg.round) d = Math.round(d);
+    if (d > r) continue;
+    const t = el.tags;
+    const street = cfg.street === "streetOnly" ? (t["addr:street"] || "") : (t["addr:street"] || t["addr:place"] || "");
+    let city = cityOf(t, cfg.city);
+    if (!city && cfg.guess !== "none" && places.length) {
+      let best = null, bd = Infinity;
+      for (const p of places) { const x = dist(la, lo, p.lat, p.lon); if (x < bd) { bd = x; best = p; } }
+      if (best && (cfg.guess === "nearest" || bd <= PLACE_EXTRA)) city = best.name;
+    }
+    rows.push({ city, street, house: t["addr:housenumber"] || "", lat: la, lon: lo, dist: d });
+  }
+  if (cfg.dedup === "none") return rows;
+  if (cfg.dedup === "near50") {
+    const seen = new Map(), out = [];
+    for (const row of rows) {
+      const key = [row.city, row.street, row.house].map((s) => s.toLowerCase().trim()).join("|");
+      const prev = seen.get(key);
+      if (prev && dist(prev.lat, prev.lon, row.lat, row.lon) < 50) {
+        if (row.dist < prev.dist) Object.assign(prev, { lat: row.lat, lon: row.lon, dist: row.dist });
+        continue;
+      }
+      seen.set(key, row);
+      out.push(row);
+    }
+    return out;
+  }
+  const seen = new Set(), out = [];
+  for (const row of rows) {
+    let k = `${row.city}|${row.street}|${row.house}`;
+    if (cfg.dedup !== "exact") k = k.toLowerCase();
+    if (cfg.dedup === "lowerSpace") k = k.replace(/\s+/g, " ");
+    if (seen.has(k) && !(cfg.dedup === "keepNoStreet" && !row.street)) continue;
+    seen.add(k);
+    out.push(row);
+  }
+  return out;
+}
+
+let osmCache = null;   // { key, data, time }
+
+async function getOsm(lat, lon, r) {
+  const key = `${lat}|${lon}|${r}`;
+  if (osmCache && osmCache.key === key) return osmCache;
+  const data = await fetchOverpass(buildAutoQuery(lat, lon, r), (m) => setStatus("status-auto", m));
+  osmCache = { key, data, time: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC" };
+  return osmCache;
+}
+
 const AUTO_NOTES = [
   "Усі програми отримують ті самі дані одного завантаження, тож різниця між версіями — лише в їхній логіці, а не в тому, що сервер відповів по-різному.",
   "Перенесено: який центр будівлі береться, як перевіряється відстань, які теги стають вулицею й населеним пунктом, як прибираються дублікати (т2 — не прибирає, т9 — лише ближче 50 м, т1 і т4 спершу вгадують населений пункт за найближчим place).",
   "осн: до 2,5 км програма бере дані з OSM API, а не Overpass: без relation, центр — середнє вершин контуру. Це відтворено з геометрії того самого завантаження.",
+  "Згенеровані версії (Г1…ГN) — це модель розкиду між незалежними сесіями ШІ, а не справжні сесії. Кожна версія випадково вибирає 7 рішень (центр будівлі, округлення відстані, радіус Землі, тег вулиці, теги населеного пункту, вгадування пункту, спосіб прибирати дублікати). Кожен варіант трапляється з тією частотою, з якою він є у 10 справжніх програмах. Набір рішень кожної версії видно в стовпці «Джерело».",
   "Наближення: т5 у справжній програмі ще відкидає адреси поза межею Черкаської області — тут ця перевірка не робиться (для кіл усередині області результат той самий). Центр relation рахується як центр рамки всіх його членів.",
 ];
+
+function syncAutoMode() { $("auto-list").classList.toggle("hidden", $("auto-mode").value === "gen"); }
+$("auto-mode").addEventListener("change", syncAutoMode);
 
 function renderAutoList() {
   $("auto-list").innerHTML = AUTO_VERSIONS.map((v) => `<label class="inline"><input type="checkbox" data-auto="${v.key}" checked> ${esc(v.name)}</label>`).join("");
   $("auto-notes").innerHTML = "<ul>" + AUTO_NOTES.map((n) => `<li>${esc(n)}</li>`).join("") + "</ul>";
 }
 
-function runAutoVersions(data, lat, lon, r, keys) {
-  const D = prepareOsm(data);
-  return AUTO_VERSIONS.filter((v) => keys.includes(v.key)).map((v) => ({
-    name: v.name,
-    rows: v.run(D, lat, lon, r).map(({ city, street, house }) => ({ street: street || "", house: String(house ?? ""), city: city || "" })),
-  }));
-}
 
 $("btn-auto").addEventListener("click", async () => {
   const c = parseCenter($("coords").value);
@@ -1538,18 +1686,31 @@ $("btn-auto").addEventListener("click", async () => {
   if (!c) return setStatus("status-auto", "Вкажіть координати центру в розділі 1, наприклад 49.444, 32.059.", "err");
   if (!(r > 0)) return setStatus("status-auto", "Вкажіть радіус у метрах у розділі 1.", "err");
   if (r > 10000) return setStatus("status-auto", "Радіус понад 10 км — забагато даних для одного запиту.", "err");
+  const mode = $("auto-mode").value;
   const keys = [...document.querySelectorAll("[data-auto]")].filter((x) => x.checked).map((x) => x.dataset.auto);
-  if (!keys.length) return setStatus("status-auto", "Виберіть хоча б одну програму.", "err");
+  const N = Math.round(Number($("auto-n").value));
+  if (mode !== "gen" && !keys.length) return setStatus("status-auto", "Виберіть хоча б одну програму.", "err");
+  if (mode !== "programs" && !(N >= 1 && N <= 1000)) return setStatus("status-auto", "Кількість версій — від 1 до 1000.", "err");
   $("btn-auto").disabled = true;
   try {
     const t0 = performance.now();
-    const data = await fetchOverpass(buildAutoQuery(c[0], c[1], r), (m) => setStatus("status-auto", m));
-    const res = runAutoVersions(data, c[0], c[1], r, keys);
+    const osm = await getOsm(c[0], c[1], r);
+    const D = prepareOsm(osm.data);
+    const fresh = [];
+    if (mode !== "gen") for (const v of AUTO_VERSIONS.filter((v) => keys.includes(v.key)))
+      fresh.push({ name: v.name, rows: v.run(D, c[0], c[1], r), source: `програма ${v.name}; OSM ${osm.time}` });
+    if (mode !== "programs") {
+      const seed = $("seed").value.trim() || "12345";
+      generateConfigs(N, seed).forEach((g, i) =>
+        fresh.push({ name: "Г" + (i + 1), rows: runConfig(D, c[0], c[1], r, g.cfg), source: g.desc }));
+    }
     state.versions = state.versions.filter((v) => !v.auto);
-    const label = `OSM ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`;
-    for (const v of res) addVersion({ type: "list", rows: v.rows, name: v.name, source: label, auto: true });
+    for (const v of fresh) addVersion({ type: "list", auto: true, name: v.name, source: v.source,
+      rows: v.rows.map(({ city, street, house }) => ({ street: street || "", house: String(house ?? ""), city: city || "" })) });
     if (!$("date").value) $("date").value = new Date().toISOString().slice(0, 10);
-    setStatus("status-auto", `Готово за ${fmt((performance.now() - t0) / 1000, 1)} с: ` + res.map((v) => `${v.name} — ${v.rows.length}`).join("; ") + ".", "ok");
+    const counts = fresh.map((v) => v.rows.length);
+    setStatus("status-auto", `Готово за ${fmt((performance.now() - t0) / 1000, 1)} с. Версій: ${fresh.length}, адрес у версіях: від ${Math.min(...counts)} до ${Math.max(...counts)}.` +
+      (mode === "programs" ? " " + fresh.map((v) => `${v.name} — ${v.rows.length}`).join("; ") + "." : ""), "ok");
     if ($("auto-run").checked) runCompute();
   } catch (e) {
     console.error(e);
@@ -1562,6 +1723,7 @@ $("btn-auto").addEventListener("click", async () => {
 /* ===================== Старт ===================== */
 $("date").value = new Date().toISOString().slice(0, 10);
 renderAutoList();
+syncAutoMode();
 renderVersions();
 renderRefStatus();
 </script>
