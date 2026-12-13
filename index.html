@@ -1244,8 +1244,8 @@ function makeReport(R) {
 
 const OVERPASS_URLS = [
   "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
   "https://overpass.private.coffee/api/interpreter",
-  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ];
 const PLACE_EXTRA = 5000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -1271,7 +1271,7 @@ function parseCenter(s) {
 // Один запит на всі версії: усі об'єкти з номером будинку в колі (з повною геометрією)
 // і населені пункти в колі + 5 км (їх використовують т1 і т4)
 function buildAutoQuery(lat, lon, r) {
-  return `[out:json][timeout:180];
+  return `[out:json][timeout:90];
 nwr["addr:housenumber"](around:${Math.ceil(r)},${lat},${lon});
 out tags geom;
 node["place"~"^(city|town|village|hamlet)$"](around:${Math.ceil(r + PLACE_EXTRA)},${lat},${lon});
@@ -1282,9 +1282,9 @@ async function fetchOverpass(query, onStatus) {
   let lastErr;
   for (let attempt = 0; attempt < 3; attempt++) {
     for (const url of OVERPASS_URLS) {
-      onStatus && onStatus(`Завантажую дані з OpenStreetMap (${new URL(url).host}, спроба ${attempt + 1})…`);
+      onStatus && onStatus(`Завантажую дані з OpenStreetMap (${new URL(url).host}, спроба ${attempt + 1})…` + (lastErr ? ` Попередній сервер: ${lastErr.message}.` : ""));
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 200000);
+      const timer = setTimeout(() => ctrl.abort(), 120000);
       try {
         const res = await fetch(url, { method: "POST", body: "data=" + encodeURIComponent(query), signal: ctrl.signal,
           headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" } });
@@ -1293,7 +1293,7 @@ async function fetchOverpass(query, onStatus) {
         if (data.remark && /runtime error|timed out|out of memory/i.test(data.remark)) throw new Error(data.remark.slice(0, 80));
         return data;
       } catch (e) {
-        lastErr = e;
+        lastErr = new Error(`${new URL(url).host}: ${e.name === "AbortError" ? "немає відповіді" : e.message}`);
       } finally { clearTimeout(timer); }
       await sleep(3000);
     }
