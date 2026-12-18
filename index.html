@@ -105,26 +105,6 @@
     <div id="status-auto" class="status"></div>
     <details><summary>Що саме відтворено і де є наближення</summary><div id="auto-notes" class="muted"></div></details>
   </fieldset>
-  <p class="muted">Або вручну:</p>
-  <div class="cols3">
-    <fieldset>
-      <legend>а) CSV-файли</legend>
-      <p class="muted">Кожен файл — окрема версія. Потрібні стовпці «Вулиця», «Будинок», за наявності «Населений пункт». Роздільник «;», «,» або табуляція визначається сам.</p>
-      <label class="btn secondary">Вибрати CSV-файли<input type="file" id="file-csv" accept=".csv,.txt,text/csv" multiple hidden></label>
-    </fieldset>
-    <fieldset>
-      <legend>а) Вставити список адрес</legend>
-      <label>Назва версії<input id="txt-name" placeholder="Версія N"></label>
-      <label>Адреси (рядок = адреса: вулиця; номер; пункт)<textarea id="txt-list" placeholder="вулиця Шевченка; 12&#10;вул. Садова, 3а"></textarea></label>
-      <div class="row"><button id="btn-add-text">Додати версію</button></div>
-    </fieldset>
-    <fieldset>
-      <legend>б) Лише кількість адрес</legend>
-      <label>Назва версії<input id="cnt-name" placeholder="Версія N"></label>
-      <label>Кількість адрес<input id="cnt-value" type="number" min="0" step="1"></label>
-      <div class="row"><button id="btn-add-count">Додати версію</button></div>
-    </fieldset>
-  </div>
   <h3>Додані версії</h3>
   <div id="versions-table" class="table-wrap"></div>
   <div id="status-versions" class="status"></div>
@@ -438,7 +418,7 @@ function renderVersions() {
   }).join("");
   $("versions-table").innerHTML = state.versions.length
     ? `<table><thead><tr><th>№</th><th class="l">Назва</th><th class="l">Тип</th><th>Адрес</th><th>Унікальних після нормалізації</th><th class="l">Джерело</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
-    : `<p class="muted">Ще немає версій. Додайте CSV, текст або число, або натисніть «Завантажити демо-дані».</p>`;
+    : `<p class="muted">Ще немає версій. Вкажіть центр і радіус у розділі 1 і натисніть «Порахувати автоматично».</p>`;
 }
 
 $("versions-table").addEventListener("click", (e) => {
@@ -453,34 +433,8 @@ $("versions-table").addEventListener("input", (e) => {
   if (v) v.name = e.target.value;
 });
 
-$("file-csv").addEventListener("change", async (e) => {
-  const files = [...e.target.files];
-  let added = 0;
-  for (const f of files) {
-    const rows = rowsToAddresses(parseDelimited(await f.text()));
-    if (!rows.length) { setStatus("status-versions", `У файлі «${f.name}» не знайдено адрес.`, "err"); continue; }
-    addVersion({ type: "list", rows, source: f.name });
-    added++;
-  }
-  if (added) setStatus("status-versions", `Додано версій: ${added}.`, "ok");
-  e.target.value = "";
-});
 
-$("btn-add-text").addEventListener("click", () => {
-  const rows = rowsToAddresses(parseDelimited($("txt-list").value));
-  if (!rows.length) return setStatus("status-versions", "У тексті не знайдено адрес.", "err");
-  addVersion({ type: "list", rows, name: $("txt-name").value.trim(), source: "вставлений текст" });
-  $("txt-list").value = ""; $("txt-name").value = "";
-  setStatus("status-versions", `Додано версію з ${rows.length} адресами.`, "ok");
-});
 
-$("btn-add-count").addEventListener("click", () => {
-  const n = Number($("cnt-value").value);
-  if (!Number.isFinite(n) || n < 0 || $("cnt-value").value === "") return setStatus("status-versions", "Введіть кількість адрес.", "err");
-  addVersion({ type: "count", count: Math.round(n), name: $("cnt-name").value.trim(), source: "число" });
-  $("cnt-value").value = ""; $("cnt-name").value = "";
-  setStatus("status-versions", "Версію додано.", "ok");
-});
 
 /* ===================== Еталон ===================== */
 
